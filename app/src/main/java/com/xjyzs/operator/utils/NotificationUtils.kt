@@ -34,11 +34,17 @@ object NotificationUtils {
         val nm = context.getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(
             NotificationChannel(
-                CHANNEL_REAL_TIME, "Agent 执行状态", NotificationManager.IMPORTANCE_LOW
+                CHANNEL_REAL_TIME,
+                context.getString(R.string.agent_status_channel),
+                NotificationManager.IMPORTANCE_LOW
             )
         )
         nm.createNotificationChannel(
-            NotificationChannel(CHANNEL_FINISH, "任务完成通知", NotificationManager.IMPORTANCE_HIGH)
+            NotificationChannel(
+                CHANNEL_FINISH,
+                context.getString(R.string.task_completion_channel),
+                NotificationManager.IMPORTANCE_HIGH
+            )
         )
     }
 

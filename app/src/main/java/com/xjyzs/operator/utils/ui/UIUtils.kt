@@ -1,12 +1,17 @@
 package com.xjyzs.operator.utils.ui
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
+import android.os.Vibrator
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -20,12 +25,21 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowForwardIos
+import androidx.compose.material.icons.filled.ArrowBackIosNew
+import androidx.compose.material.icons.filled.CopyAll
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Error
 import androidx.compose.material.icons.filled.PhoneAndroid
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -44,6 +58,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -59,6 +74,7 @@ import com.xjyzs.operator.utils.AppInfo
 import com.xjyzs.operator.utils.InputControlUtils
 import com.xjyzs.operator.utils.NotificationUtils
 import com.xjyzs.operator.utils.RunningState
+import com.xjyzs.operator.utils.clickVibrate
 import com.xjyzs.operator.utils.data.DisplayMetricsStore
 import com.xjyzs.operator.utils.data.SharedState
 import com.xjyzs.operator.utils.data.SharedState.ime
@@ -104,7 +120,8 @@ suspend fun mainButtonAction(
     suInstance: ShellExecutor,
     context: Context,
     clearTextField: () -> Unit,
-    clearInputFocusAndAwait: suspend () -> Unit
+    clearInputFocusAndAwait: suspend () -> Unit,
+    branchParentId: Long? = null
 ) {
     when (AgentController.runningState.value) {
         RunningState.STOP, RunningState.TAKE_OVER -> {
@@ -128,12 +145,16 @@ suspend fun mainButtonAction(
                 delay(500.milliseconds)
             }
             clearTextField()
-            AgentController.send(text)
+            AgentController.send(text, branchParentId)
             if (!SharedState._usesVirtualDisplay.value) {
                 withContext(Dispatchers.IO) { suInstance.execute("ime set com.android.adbkeyboard/.AdbIME") }
             }
             NotificationUtils.resetTimer()
-            NotificationUtils.update(context, context.getString(R.string.executing),context.getString(R.string.executing))
+            NotificationUtils.update(
+                context,
+                context.getString(R.string.executing),
+                context.getString(R.string.executing)
+            )
         }
 
         else -> AgentController.stop()
@@ -152,24 +173,140 @@ fun parseContent(rawText: String): ParsedMessage {
 }
 
 @Composable
-fun UserItem(text: String, isMainScreen: Boolean = false) {
-    val parsed = remember(text) { parseContent(text) }
-    if (parsed.userTask.isNotEmpty()) Row {
-        Spacer(Modifier.weight(1f))
-        Box(
-            Modifier
-                .background(
-                    color = MaterialTheme.colorScheme.surfaceContainerHighest,
-                    shape = RoundedCornerShape(
-                        topStart = 16.dp, topEnd = 16.dp, bottomStart = 16.dp, bottomEnd = 0.dp
-                    )
-                )
-                .padding(horizontal = 12.dp, vertical = 12.dp)
+fun BranchSwitcher(
+    branchIndex: Int,
+    branchCount: Int,
+    isMainScreen: Boolean,
+    onSwitchBranch: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+    vibrator: Vibrator? = null
+) {
+    if (branchCount < 2) return
+    Row(
+        modifier = modifier, verticalAlignment = Alignment.CenterVertically
+    ) {
+        IconButton(
+            onClick = {
+                vibrator?.let { clickVibrate(it) }
+                onSwitchBranch(-1)
+            },
+            enabled = branchIndex > 1,
+            modifier = Modifier.size(if (isMainScreen) 28.dp else 22.dp)
         ) {
-            Text(
-                parsed.userTask,
-                style = if (isMainScreen) MaterialTheme.typography.bodyLarge else MaterialTheme.typography.bodySmall,
+            Icon(
+                imageVector = Icons.Default.ArrowBackIosNew,
+                contentDescription = stringResource(R.string.previous_branch),
+                modifier = Modifier.size(if (isMainScreen) 14.dp else 11.dp)
             )
+        }
+        Text(
+            "$branchIndex / $branchCount",
+            style = if (isMainScreen) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        IconButton(
+            onClick = {
+                vibrator?.let { clickVibrate(it) }
+                onSwitchBranch(1)
+            },
+            enabled = branchIndex < branchCount,
+            modifier = Modifier.size(if (isMainScreen) 28.dp else 22.dp)
+        ) {
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.ArrowForwardIos,
+                contentDescription = stringResource(R.string.next_branch),
+                modifier = Modifier.size(if (isMainScreen) 14.dp else 11.dp)
+            )
+        }
+    }
+}
+
+@Composable
+fun UserItem(
+    text: String,
+    isMainScreen: Boolean = false,
+    branchIndex: Int = 1,
+    branchCount: Int = 1,
+    onSwitchBranch: ((Int) -> Unit)? = null,
+    onEdit: ((String) -> Unit)? = null,
+    vibrator: Vibrator? = null
+) {
+    val parsed = remember(text) { parseContent(text) }
+    val context = LocalContext.current
+    if (parsed.userTask.isNotEmpty()) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row {
+                Spacer(Modifier.weight(1f))
+                var showMenu by remember { mutableStateOf(false) }
+                Box {
+                    Box(
+                        Modifier
+                            .clip(
+                                RoundedCornerShape(
+                                    topStart = 16.dp,
+                                    topEnd = 16.dp,
+                                    bottomStart = 16.dp,
+                                    bottomEnd = 2.dp
+                                )
+                            )
+                            .background(color = MaterialTheme.colorScheme.surfaceContainerHighest)
+                            .combinedClickable(onClick = {}, onLongClick = {
+                                vibrator?.let { clickVibrate(it) }
+                                showMenu = true
+                            })
+                            .padding(horizontal = 12.dp, vertical = 12.dp)
+                    ) {
+                        Text(
+                            parsed.userTask,
+                            style = if (isMainScreen) MaterialTheme.typography.bodyLarge else MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                    DropdownMenu(
+                        expanded = showMenu, onDismissRequest = { showMenu = false }) {
+                        DropdownMenuItem({
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Default.CopyAll, null, Modifier.size(16.dp))
+                                Text(stringResource(R.string.copy), Modifier.padding(start = 8.dp))
+                            }
+                        }, onClick = {
+                            showMenu = false
+                            val cm =
+                                context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                            cm.setPrimaryClip(ClipData.newPlainText("text", parsed.userTask))
+                        })
+                        if (onEdit != null) {
+                            DropdownMenuItem({
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(Icons.Default.Edit, null, Modifier.size(16.dp))
+                                    Text(
+                                        stringResource(R.string.edit),
+                                        Modifier.padding(start = 8.dp)
+                                    )
+                                }
+                            }, onClick = {
+                                showMenu = false
+                                onEdit(parsed.userTask)
+                            })
+                        }
+                    }
+                }
+            }
+            if (branchCount >= 2 && onSwitchBranch != null) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 2.dp),
+                    horizontalArrangement = Arrangement.End
+                ) {
+                    BranchSwitcher(
+                        branchIndex = branchIndex,
+                        branchCount = branchCount,
+                        isMainScreen = isMainScreen,
+                        onSwitchBranch = onSwitchBranch,
+                        vibrator = vibrator
+                    )
+                }
+            }
         }
     }
     var expanded by remember { mutableStateOf(false) }
@@ -190,7 +327,7 @@ fun UserItem(text: String, isMainScreen: Boolean = false) {
                     tint = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Text(
-                    "屏幕布局 长度${parsed.screenLayout.length}",
+                    stringResource(R.string.screen_layout_length, parsed.screenLayout.length),
                     style = style,
                     fontFamily = FontFamily.Monospace,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -198,14 +335,25 @@ fun UserItem(text: String, isMainScreen: Boolean = false) {
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            if (expanded) Text(
-                parsed.screenLayout,
-                style = style,
-                fontFamily = FontFamily.Monospace,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                overflow = TextOverflow.Ellipsis,
-            )
+            if (expanded) SelectionContainer {
+                Text(
+                    parsed.screenLayout,
+                    style = style,
+                    fontFamily = FontFamily.Monospace,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
+    }
+    if (parsed.userTask.isEmpty() && branchCount >= 2 && onSwitchBranch != null) {
+        BranchSwitcher(
+            branchIndex = branchIndex,
+            branchCount = branchCount,
+            isMainScreen = isMainScreen,
+            onSwitchBranch = onSwitchBranch,
+            vibrator = vibrator
+        )
     }
 }
 
@@ -341,15 +489,21 @@ fun AppSelectorDialog(
                         items(
                             displayApps.filter { it.name.contains(filter, ignoreCase = true) },
                             key = { it.packageName }) { app ->
-                            val isIgnored = remember { mutableStateOf(SharedState.isIgnoreAppLayout(app.packageName)) }
+                            val isIgnored =
+                                remember { mutableStateOf(SharedState.isIgnoreAppLayout(app.packageName)) }
 
-                            Row(verticalAlignment = Alignment.CenterVertically,
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clickable {
                                         if (showSwitch) {
                                             isIgnored.value = !isIgnored.value
-                                            ignoredAppsPref.edit { putBoolean(app.packageName, isIgnored.value) }
+                                            ignoredAppsPref.edit {
+                                                putBoolean(
+                                                    app.packageName, isIgnored.value
+                                                )
+                                            }
                                         } else {
                                             onAppSelected(app)
                                         }
@@ -376,10 +530,11 @@ fun AppSelectorDialog(
 
 @Composable
 fun AppListItem(app: AppInfo, onClick: (() -> Unit)? = null) {
-    Row(modifier = Modifier
-        .fillMaxWidth()
-        .then(if (onClick != null) Modifier.clickable { onClick() } else Modifier)
-        .padding(horizontal = 16.dp, vertical = 12.dp),
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(if (onClick != null) Modifier.clickable { onClick() } else Modifier)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically) {
         Image(
             bitmap = app.icon.toComposeImageBitmap(),

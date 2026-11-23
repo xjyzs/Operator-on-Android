@@ -123,8 +123,9 @@ class FloatingWindowService : AccessibilityService() {
 
         // 初始化通知
         NotificationUtils.createChannels(this)
+        val waitingText = getString(R.string.waiting_for_command)
         startForeground(
-            NotificationUtils.NOTIFICATION_ID, NotificationUtils.build(this, "等待指令", "等待指令")
+            NotificationUtils.NOTIFICATION_ID, NotificationUtils.build(this, waitingText, waitingText)
         )
 
         // 唤醒锁

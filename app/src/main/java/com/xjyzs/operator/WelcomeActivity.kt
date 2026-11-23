@@ -301,8 +301,8 @@ fun WelcomeUI() {
                 PermissionItem(
                     granted = appListPermission,
                     icon = Icons.Default.Layers,
-                    title = "读取应用列表",
-                    desc = "让 AI 能够直接启动本机应用",
+                    title = stringResource(R.string.app_list_permission_title),
+                    desc = stringResource(R.string.app_list_permission_desc),
                     onClick = {
                         if (!appListPermission) {
                             val intent =

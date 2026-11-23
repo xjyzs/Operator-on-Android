@@ -29,6 +29,7 @@ sealed interface ImageMarker {
 @Immutable
 data class ChatMessage(
     val id: Long = 0,
+    val parentId: Long = 0,
     val role: Role,
     val text: String = "",
     val reasoningContent: String? = null,
@@ -41,10 +42,11 @@ data class ChatMessage(
     val createdAt: Long = System.currentTimeMillis()
 )
 
-@Entity(tableName = "messages", indices = [Index("sessionId")])
+@Entity(tableName = "messages", indices = [Index(value = ["sessionId", "parentId"])])
 data class MessageEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val sessionId: Long,
+    val parentId: Long,
     val role: String,
     val text: String,
     val reasoningContent: String?,
@@ -58,6 +60,7 @@ data class MessageEntity(
 fun ChatMessage.toEntity(sid: Long) = MessageEntity(
     id,
     sid,
+    parentId,
     role.name,
     text,
     reasoningContent,
@@ -70,6 +73,7 @@ fun ChatMessage.toEntity(sid: Long) = MessageEntity(
 
 fun MessageEntity.toModel() = ChatMessage(
     id = id,
+    parentId = parentId,
     role = Role.valueOf(role),
     text = text,
     reasoningContent = reasoningContent,
@@ -80,12 +84,10 @@ fun MessageEntity.toModel() = ChatMessage(
         ?: emptyList(),
     toolCallId = toolCallId,
     status = Status.valueOf(status),
-    createdAt = createdAt
-)
+    createdAt = createdAt)
 
 data class SessionFirstMessage(
-    val sessionId: Long,
-    val text: String
+    val sessionId: Long, val text: String
 )
 
 @Dao
@@ -101,6 +103,9 @@ interface MessageDao {
 
     @Query("SELECT * FROM messages WHERE sessionId = :sid ORDER BY id DESC")
     suspend fun latest(sid: Long): List<MessageEntity>
+
+    @Query("SELECT * FROM messages WHERE sessionId = :sid ORDER BY id ASC")
+    suspend fun allInSession(sid: Long): List<MessageEntity>
 
     @Query("SELECT MAX(sessionId) FROM messages")
     suspend fun maxSessionId(): Long?
@@ -118,9 +123,7 @@ interface MessageDao {
     suspend fun firstUserMessage(sid: Long): MessageEntity?
 
     @Query(
-        "SELECT m.sessionId, m.text FROM messages m " +
-            "INNER JOIN (SELECT sessionId, MIN(id) AS minId FROM messages WHERE role = 'USER' GROUP BY sessionId) f " +
-            "ON m.sessionId = f.sessionId AND m.id = f.minId"
+        "SELECT m.sessionId, m.text FROM messages m " + "INNER JOIN (SELECT sessionId, MIN(id) AS minId FROM messages WHERE role = 'USER' GROUP BY sessionId) f " + "ON m.sessionId = f.sessionId AND m.id = f.minId"
     )
     suspend fun allSessionFirstUserMessages(): List<SessionFirstMessage>
 
@@ -128,7 +131,7 @@ interface MessageDao {
     suspend fun deleteSession(sid: Long)
 }
 
-@Database(entities = [MessageEntity::class], version = 1, exportSchema = false)
+@Database(entities = [MessageEntity::class], version = 2, exportSchema = false)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun messageDao(): MessageDao
 
@@ -137,7 +140,7 @@ abstract class AppDatabase : RoomDatabase() {
         private var inst: AppDatabase? = null
         fun get(ctx: Context): AppDatabase = inst ?: synchronized(this) {
             inst ?: Room.databaseBuilder(ctx.applicationContext, AppDatabase::class.java, "chat.db")
-                .build().also { inst = it }
+                .fallbackToDestructiveMigration(true).build().also { inst = it }
         }
     }
 }

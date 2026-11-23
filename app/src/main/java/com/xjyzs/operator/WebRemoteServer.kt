@@ -9,6 +9,7 @@ import androidx.compose.runtime.mutableStateOf
 import com.xjyzs.operator.utils.RunningState
 import com.xjyzs.operator.utils.data.ChatMessage
 import com.xjyzs.operator.utils.data.ChatRepository
+import com.xjyzs.operator.utils.data.SharedState
 import io.ktor.http.ContentType
 import io.ktor.server.application.install
 import io.ktor.server.cio.CIO
@@ -66,7 +67,7 @@ object WebRemoteServer {
         val server = embeddedServer(CIO, port = port, host = "::") {
             install(WebSockets)
             routing {
-                get("/") { call.respondText(HTML_PAGE, ContentType.Text.Html) }
+                get("/") { call.respondText(buildHtmlPage(), ContentType.Text.Html) }
                 webSocket("/ws") { handleSession(this) }
             }
         }
@@ -207,8 +208,23 @@ fun ChatMessage.toWebText(): String {
     return if (t.isBlank()) calls else "$t\n$calls"
 }
 
-private val HTML_PAGE = """<!DOCTYPE html>
-<html lang="zh">
+private fun escapeHtml(s: String): String = s
+    .replace("&", "&amp;")
+    .replace("<", "&lt;")
+    .replace(">", "&gt;")
+    .replace("\"", "&quot;")
+    .replace("'", "&#39;")
+
+private fun buildHtmlPage(): String {
+    val ctx = SharedState.appContext
+    val lang = ctx.resources.configuration.locales[0].language.takeIf { it.isNotBlank() } ?: "en"
+    val connectingText = escapeHtml(ctx.getString(R.string.web_remote_connecting))
+    val inputHint = escapeHtml(ctx.getString(R.string.input_command_hint))
+    val connectedJs = JSONObject.quote(ctx.getString(R.string.web_remote_connected))
+    val reconnectingJs = JSONObject.quote(ctx.getString(R.string.web_remote_reconnecting))
+    val clearConfirmJs = JSONObject.quote(ctx.getString(R.string.web_remote_clear_confirm))
+    return """<!DOCTYPE html>
+<html lang="${escapeHtml(lang)}">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
@@ -256,14 +272,14 @@ body{font-family:system-ui,-apple-system,sans-serif;background:#f0f2f5;height:10
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>
     </button>
   </div>
-  <span class="st" id="status">连接中</span>
+  <span class="st" id="status">$connectingText</span>
 </div>
 <div class="main">
   <div class="sw"><img id="screen"/></div>
   <div class="chat">
     <div class="msgs" id="msgs"></div>
     <div class="ib">
-      <input id="input" placeholder="输入指令..." onkeydown="if(event.key==='Enter')doSend()"/>
+      <input id="input" placeholder="$inputHint" onkeydown="if(event.key==='Enter')doSend()"/>
       <button id="send" onclick="doSend()" class="btn-icon send"></button>
     </div>
   </div>
@@ -280,8 +296,8 @@ var ws, state = 'STOP';
 
 function connect(){
   ws = new WebSocket('ws://'+location.host+'/ws');
-  ws.onopen = function(){ document.getElementById('status').textContent='已连接'; };
-  ws.onclose = function(){ document.getElementById('status').textContent='断开，重连中'; setTimeout(connect,1000); };
+  ws.onopen = function(){ document.getElementById('status').textContent=$connectedJs; };
+  ws.onclose = function(){ document.getElementById('status').textContent=$reconnectingJs; setTimeout(connect,1000); };
   ws.onmessage = function(e){
     var m = JSON.parse(e.data);
     if(m.type === 'state'){ state = m.data; updateBtn(); }
@@ -324,7 +340,7 @@ function doSend(){
 }
 
 function doClear(){
-  if(confirm("清空后，当前会话将不可恢复，确认要清空当前会话吗？")) {
+  if(confirm($clearConfirmJs)) {
     ws.send(JSON.stringify({type:'clear'}));
   }
 }
@@ -334,3 +350,4 @@ connect();
 </script>
 </body>
 </html>"""
+}

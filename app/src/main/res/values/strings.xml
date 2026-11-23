@@ -13,8 +13,14 @@
     <string name="rename">重命名</string>
     <string name="delete">删除</string>
     <string name="done">完成</string>
+    <string name="copy">复制</string>
+    <string name="edit">修改</string>
+    <string name="edit_input">修改输入</string>
+    <string name="previous_branch">上一分支</string>
+    <string name="next_branch">下一分支</string>
     <string name="send">发送</string>
     <string name="stop">停止</string>
+    <string name="start">启动</string>
     <string name="floating_window">悬浮窗</string>
     
     <!-- MainActivity -->
@@ -42,8 +48,21 @@
     <string name="image_label">图片</string>
     <string name="cache_label">缓存</string>
     <string name="history_section">历史记录</string>
+    <string name="remote_management">远程管理</string>
+    <string name="access_url_title">访问地址</string>
+    <string name="screen_layout_length">屏幕布局 长度%d</string>
     
     <!-- ConfigActivity -->
+    <string name="general_section">通用</string>
+    <string name="overlay_permission_not_granted">未授予悬浮窗权限</string>
+    <string name="grant_permission">去授权</string>
+    <string name="adb_keyboard_required_title">需要 ADB Keyboard</string>
+    <string name="adb_keyboard_required_desc">AI 需要 ADB Keyboard 才能输入文字，如果你需要此功能，请前往 https://github.com/senzhk/ADBKeyBoard/releases/tag/v2.5-dev 下载</string>
+    <string name="go_to_download">前往下载</string>
+    <string name="adb_keyboard_stuck_title">AI 执行中断后，输入法变成 ADB Keyboard 怎么办?</string>
+    <string name="adb_keyboard_stuck_desc">在主界面打开右侧边栏，使用右上方的输入法切换器</string>
+    <string name="ignored_layout_apps_title">不尝试获取布局的应用</string>
+    <string name="ignored_layout_apps_desc">也许可以降低被目标应用风控的可能性</string>
     <string name="api_base_url_label">API Base URL</string>
     <string name="api_base_url_placeholder">示例: https://api.closeai.com/v1</string>
     <string name="api_key_label">API Key</string>
@@ -62,6 +81,8 @@
     <string name="notification_permission_desc">展示运行信息</string>
     <string name="battery_optimization_title">忽略电池优化</string>
     <string name="battery_optimization_desc">防止系统误杀本应用</string>
+    <string name="app_list_permission_title">读取应用列表</string>
+    <string name="app_list_permission_desc">让 AI 能够直接启动本机应用</string>
     <string name="start_using">开始使用 </string>
     
     <!-- FloatingWindowService -->
@@ -70,12 +91,23 @@
     <string name="system_browser">系统浏览器</string>
     <string name="browser">浏览器</string>
     <string name="executing">执行中</string>
+    <string name="waiting_for_command">等待指令</string>
     <string name="cancelled">已取消</string>
     <string name="error">错误</string>
     <string name="take_over">请接管</string>
     <string name="completed">已完成</string>
+    <string name="agent_status_channel">Agent 执行状态</string>
     <string name="task_completion_channel">任务完成提醒</string>
     <string name="task_completed_title">任务已完成!</string>
     <string name="input_command_hint">输入指令...</string>
     <string name="error_title">错误</string>
+    <string name="api_config_error">API 配置有误, 请点击右上角「齿轮」进入设置修改</string>
+    <string name="virtual_display_creation_failed">虚拟屏创建失败</string>
+    <string name="virtual_display_unavailable">虚拟屏不可用</string>
+
+    <!-- WebRemoteServer -->
+    <string name="web_remote_connecting">连接中</string>
+    <string name="web_remote_connected">已连接</string>
+    <string name="web_remote_reconnecting">断开，重连中</string>
+    <string name="web_remote_clear_confirm">清空后，当前会话将不可恢复，确认要清空当前会话吗？</string>
 </resources>

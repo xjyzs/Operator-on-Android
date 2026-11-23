@@ -442,11 +442,11 @@ class BaselineProfileGenerator {
         }
 
         // 2. 切换“悬浮窗”开关并立即恢复原状
-        device.findObject(By.pkg(packageName).text("悬浮窗"))?.let { overlayRow ->
+        device.findObject(By.pkg(packageName).text(Pattern.compile("悬浮窗|Floating Window")))?.let { overlayRow ->
             overlayRow.click()
             SystemClock.sleep(300L)
             waitIdle()
-            device.findObject(By.pkg(packageName).text("悬浮窗"))?.click()
+            device.findObject(By.pkg(packageName).text(Pattern.compile("悬浮窗|Floating Window")))?.click()
             SystemClock.sleep(300L)
             waitIdle()
         }
@@ -463,7 +463,7 @@ class BaselineProfileGenerator {
 
         // 4. 打开“不尝试获取布局的应用”选择器弹窗，覆盖包列表加载、Drawable->ImageBitmap 与 LazyColumn 滚动
         // 注意：仅通过专用语义 "app_search_input" 精确交互弹窗内部搜索框，严禁使用通用的 EditText 匹配，防止误碰背景中的 API URL！
-        device.findObject(By.pkg(packageName).text("不尝试获取布局的应用"))?.let { entry ->
+        device.findObject(By.pkg(packageName).text(Pattern.compile("不尝试获取布局的应用|Apps to Skip Layout Capture")))?.let { entry ->
             entry.click()
             val searchBox = device.wait(
                 Until.findObject(By.pkg(packageName).desc("app_search_input")),

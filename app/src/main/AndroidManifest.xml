@@ -60,7 +60,8 @@
             android:configChanges="orientation|screenSize|screenLayout|keyboardHidden"
             android:exported="true"
             android:label="@string/title_activity_config"
-            android:theme="@style/Theme.Operator" />
+            android:theme="@style/Theme.Operator"
+            android:windowSoftInputMode="adjustResize"/>
         <activity
             android:name=".DialogActivity"
             android:configChanges="orientation|screenSize|screenLayout|keyboardHidden"

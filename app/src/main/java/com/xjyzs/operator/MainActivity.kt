@@ -16,6 +16,11 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.ReportDrawn
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -47,6 +52,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowUpward
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
@@ -55,6 +61,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
@@ -118,6 +125,7 @@ import com.xjyzs.operator.utils.AppInfo
 import com.xjyzs.operator.utils.InputControlUtils
 import com.xjyzs.operator.utils.RunningState
 import com.xjyzs.operator.utils.clickVibrate
+import com.xjyzs.operator.utils.data.BranchInfo
 import com.xjyzs.operator.utils.data.ChatMessage
 import com.xjyzs.operator.utils.data.ChatRepository
 import com.xjyzs.operator.utils.data.DisplayMetricsStore
@@ -197,26 +205,24 @@ fun MainUI() {
     val usePermanentDrawer = LocalConfiguration.current.screenWidthDp >= 500
     val shouldComposeRightDrawer by remember {
         derivedStateOf {
-            rightDrawerState.currentValue != DrawerValue.Closed ||
-                rightDrawerState.targetValue != DrawerValue.Closed ||
-                rightDrawerState.isAnimationRunning
+            rightDrawerState.currentValue != DrawerValue.Closed || rightDrawerState.targetValue != DrawerValue.Closed || rightDrawerState.isAnimationRunning
         }
     }
     val shouldComposeLeftDrawer by remember(usePermanentDrawer) {
         derivedStateOf {
-            usePermanentDrawer ||
-                leftDrawerState.currentValue != DrawerValue.Closed ||
-                leftDrawerState.targetValue != DrawerValue.Closed ||
-                leftDrawerState.isAnimationRunning
+            usePermanentDrawer || leftDrawerState.currentValue != DrawerValue.Closed || leftDrawerState.targetValue != DrawerValue.Closed || leftDrawerState.isAnimationRunning
         }
     }
 
     val messages by ChatRepository.messages.collectAsStateWithLifecycle()
     val toolResults by ChatRepository.toolResults.collectAsStateWithLifecycle()
+    val branchInfoMap by ChatRepository.branchInfo.collectAsStateWithLifecycle()
     val runningState by AgentController.runningState.collectAsStateWithLifecycle()
     val currentSessionId by ChatRepository.currentSessionIdState.collectAsStateWithLifecycle()
 
-    var inputMsg by remember { mutableStateOf("") }
+    var inputMsg by remember { mutableStateOf(TextFieldValue("")) }
+    var editingMessage by remember { mutableStateOf<ChatMessage?>(null) }
+    val inputFocusRequester = remember { FocusRequester() }
     val lazyListState = rememberLazyListState()
 
     var sessionsList by remember { mutableStateOf<List<SessionItem>>(emptyList()) }
@@ -371,7 +377,9 @@ fun MainUI() {
     }
 
     val firstUserMsgText = messages.firstOrNull { it.role == Role.USER }?.text
-    val currentSessionTitle by remember(currentSessionId, sessionsList, firstUserMsgText, titleRefreshTick) {
+    val currentSessionTitle by remember(
+        currentSessionId, sessionsList, firstUserMsgText, titleRefreshTick
+    ) {
         derivedStateOf {
             val custom = sessionTitlesPref.getString("title_$currentSessionId", null)
             if (!custom.isNullOrBlank()) {
@@ -384,18 +392,27 @@ fun MainUI() {
                             val clean = raw.replace("\n", " ").trim()
                             if (clean.length > 20) clean.take(20) + "..." else clean
                         }
-                    }
-                    ?: ""
+                    } ?: ""
             }
         }
     }
 
     val handleMainButton: (String) -> Unit = { textToSend ->
-        scope.launch {
-            mainButtonAction(textToSend, executor, context, { inputMsg = "" }, {
-                keyboardController?.hide()
-                focusManager.clearFocus()
-            })
+        val editTarget = editingMessage
+        if (editTarget != null && textToSend.isBlank() && (runningState == RunningState.STOP || runningState == RunningState.TAKE_OVER)) {
+            // Do not allow sending empty text when editing a message
+        } else {
+            scope.launch {
+                mainButtonAction(
+                    textToSend, executor, context, {
+                    inputMsg = TextFieldValue("")
+                    editingMessage = null
+                }, {
+                    keyboardController?.hide()
+                    focusManager.clearFocus()
+                }, branchParentId = editTarget?.parentId
+                )
+            }
         }
     }
 
@@ -456,14 +473,14 @@ fun MainUI() {
                     }
                 }) { Text(stringResource(R.string.confirm)) }
             },
-            title = { Text("需要 ADB Keyboard") },
-            text = { Text("AI 需要 ADB Keyboard 才能输入文字，如果你需要此功能，请前往 https://github.com/senzhk/ADBKeyBoard/releases/tag/v2.5-dev 下载") })
+            title = { Text(stringResource(R.string.adb_keyboard_required_title)) },
+            text = { Text(stringResource(R.string.adb_keyboard_required_desc)) })
     }
 
     if (showUrlDialog) {
         AlertDialog(onDismissRequest = { showUrlDialog = false }, confirmButton = {
             TextButton({ showUrlDialog = false }) { Text(stringResource(R.string.confirm)) }
-        }, title = { Text("访问地址") }, text = {
+        }, title = { Text(stringResource(R.string.access_url_title)) }, text = {
             Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
                 WebRemoteServer.getAllUrls().forEach { url ->
                     SelectionContainer {
@@ -528,6 +545,9 @@ fun MainUI() {
                     scope.launch {
                         sessionTitlesPref.edit { remove("title_$editingSessionId") }
                         titleRefreshTick++
+                        if (editingSessionId == currentSessionId) {
+                            editingMessage = null
+                        }
                         ChatRepository.deleteSession(editingSessionId)
                         refreshSessions()
                     }
@@ -635,6 +655,7 @@ fun MainUI() {
                                                             Toast.LENGTH_SHORT
                                                         ).show()
                                                     } else {
+                                                        editingMessage = null
                                                         ChatRepository.switchSession(sid)
                                                         delay(50.milliseconds)
                                                         if (messages.isNotEmpty()) {
@@ -654,6 +675,7 @@ fun MainUI() {
                                             } else {
                                                 scope.launch {
                                                     leftDrawerState.close()
+                                                    editingMessage = null
                                                     ChatRepository.newSession()
                                                     refreshSessions()
                                                 }
@@ -683,10 +705,50 @@ fun MainUI() {
                             usePermanentDrawer = usePermanentDrawer,
                             messages = messages,
                             toolResults = toolResults,
+                            branchInfoMap = branchInfoMap,
                             runningState = runningState,
                             inputMsg = inputMsg,
                             onInputMsgChange = { inputMsg = it },
+                            isEditing = editingMessage != null,
+                            onCancelEdit = {
+                                editingMessage = null
+                                inputMsg = TextFieldValue("")
+                            },
+                            onEditMessage = { msg, taskText ->
+                                if (AgentController.runningState.value == RunningState.RUNNING || AgentController.runningState.value == RunningState.CONNECTING) {
+                                    Toast.makeText(
+                                        context,
+                                        context.getString(R.string.ai_answering),
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                } else {
+                                    editingMessage = msg
+                                    inputMsg = TextFieldValue(
+                                        taskText, selection = TextRange(taskText.length)
+                                    )
+                                    inputFocusRequester.requestFocus()
+                                    keyboardController?.show()
+                                }
+                            },
+                            onSwitchBranch = { msgId, delta ->
+                                if (AgentController.runningState.value == RunningState.RUNNING || AgentController.runningState.value == RunningState.CONNECTING) {
+                                    Toast.makeText(
+                                        context,
+                                        context.getString(R.string.ai_answering),
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                } else {
+                                    if (AgentController.runningState.value == RunningState.TAKE_OVER) {
+                                        AgentController.stop()
+                                    }
+                                    editingMessage = null
+                                    scope.launch {
+                                        ChatRepository.switchBranch(msgId, delta)
+                                    }
+                                }
+                            },
                             onSend = handleMainButton,
+                            inputFocusRequester = inputFocusRequester,
                             lazyListState = lazyListState,
                             vibrator = vibrator,
                             keyboardController = keyboardController,
@@ -966,12 +1028,11 @@ fun RightDrawerContent(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        "远程管理",
+                        stringResource(R.string.remote_management),
                         fontSize = 20.sp,
                         fontWeight = FontWeight.Medium,
-                        modifier = Modifier.padding(start = 4.dp)
+                        modifier = Modifier.padding(start = 4.dp).weight(1f)
                     )
-                    Spacer(Modifier.weight(1f))
                     val port by RemoteBridge.port
                     Badge(
                         Modifier
@@ -987,7 +1048,10 @@ fun RightDrawerContent(
                     Spacer(Modifier.weight(1f))
                     val serverRunning by RemoteBridge.serverRunning
                     TextButton(onClick = onToggleServer) {
-                        Text(if (serverRunning) "停止" else "启动", fontSize = 15.sp)
+                        Text(
+                            stringResource(if (serverRunning) R.string.stop else R.string.start),
+                            fontSize = 15.sp
+                        )
                     }
                 }
             }
@@ -1019,10 +1083,16 @@ fun MainScaffold(
     usePermanentDrawer: Boolean,
     messages: List<ChatMessage>,
     toolResults: Map<String, String>,
+    branchInfoMap: Map<Long, BranchInfo>,
     runningState: RunningState,
-    inputMsg: String,
-    onInputMsgChange: (String) -> Unit,
+    inputMsg: TextFieldValue,
+    onInputMsgChange: (TextFieldValue) -> Unit,
+    isEditing: Boolean,
+    onCancelEdit: () -> Unit,
+    onEditMessage: (ChatMessage, String) -> Unit,
+    onSwitchBranch: (Long, Int) -> Unit,
     onSend: (String) -> Unit,
+    inputFocusRequester: FocusRequester,
     lazyListState: LazyListState,
     vibrator: Vibrator,
     keyboardController: androidx.compose.ui.platform.SoftwareKeyboardController?,
@@ -1083,97 +1153,135 @@ fun MainScaffold(
                     .clip(RoundedCornerShape(24.dp))
                     .background(MaterialTheme.colorScheme.surfaceContainerHighest)
             ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    BasicTextField(
-                        value = inputMsg,
-                        onValueChange = onInputMsgChange,
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 36.dp),
-                        textStyle = LocalTextStyle.current.copy(
-                            color = MaterialTheme.colorScheme.onSurface, fontSize = 15.sp
-                        ),
-                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                        maxLines = 5,
-                        decorationBox = { innerTextField ->
-                            Box(
-                                modifier = Modifier.padding(vertical = 6.dp),
-                                contentAlignment = Alignment.CenterStart
-                            ) {
-                                if (inputMsg.isEmpty()) {
-                                    Text(
-                                        text = stringResource(R.string.input_command_hint),
-                                        style = LocalTextStyle.current.copy(
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            fontSize = 15.sp
-                                        )
-                                    )
-                                }
-                                innerTextField()
-                            }
-                        })
-                    Spacer(Modifier.width(8.dp))
-                    val actionDesc = when (runningState) {
-                        RunningState.STOP -> stringResource(R.string.send)
-                        RunningState.RUNNING -> stringResource(R.string.stop)
-                        else -> stringResource(R.string.stop)
-                    }
-                    Box(
-                        modifier = Modifier
-                            .size(36.dp)
-                            .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.primary)
-                            .clickable {
-                                clickVibrate(vibrator)
-                                onSend(inputMsg)
-                            }, contentAlignment = Alignment.Center
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    AnimatedVisibility(
+                        visible = isEditing,
+                        enter = fadeIn() + expandVertically(),
+                        exit = fadeOut() + shrinkVertically()
                     ) {
-                        val icon = when (runningState) {
-                            RunningState.STOP -> Icons.Default.ArrowUpward
-                            RunningState.RUNNING -> ImageVector.vectorResource(R.drawable.ic_rectangle)
-                            else -> Icons.AutoMirrored.Filled.ArrowForward
-                        }
-                        if (runningState != RunningState.CONNECTING) {
+                        Row(
+                            modifier = Modifier
+                                .background(MaterialTheme.colorScheme.surfaceContainerLow)
+                                .padding(
+                                    start = 16.dp, end = 10.dp, top = 8.dp, bottom = 4.dp
+                                ), verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                stringResource(R.string.edit_input),
+                                style = MaterialTheme.typography.labelMedium
+                            )
+                            Spacer(Modifier.weight(1f))
                             Icon(
-                                imageVector = icon,
-                                contentDescription = actionDesc,
-                                tint = MaterialTheme.colorScheme.onPrimary,
-                                modifier = Modifier.size(24.dp)
-                            )
-                        } else {
-                            CircularProgressIndicator(
+                                Icons.Default.Close,
+                                stringResource(R.string.cancel),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier
-                                    .size(24.dp),
-                                color = MaterialTheme.colorScheme.onPrimary
-                            )
+                                    .size(24.dp)
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                                    .clickable {
+                                        clickVibrate(vibrator)
+                                        onCancelEdit()
+                                    }
+                                    .padding(4.dp))
+                        }
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        BasicTextField(
+                            value = inputMsg,
+                            onValueChange = onInputMsgChange,
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 36.dp)
+                                .focusRequester(inputFocusRequester),
+                            textStyle = LocalTextStyle.current.copy(
+                                color = MaterialTheme.colorScheme.onSurface, fontSize = 15.sp
+                            ),
+                            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                            maxLines = 5,
+                            decorationBox = { innerTextField ->
+                                Box(
+                                    modifier = Modifier.padding(vertical = 6.dp),
+                                    contentAlignment = Alignment.CenterStart
+                                ) {
+                                    if (inputMsg.text.isEmpty()) {
+                                        Text(
+                                            text = stringResource(R.string.input_command_hint),
+                                            style = LocalTextStyle.current.copy(
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                fontSize = 15.sp
+                                            )
+                                        )
+                                    }
+                                    innerTextField()
+                                }
+                            })
+                        Spacer(Modifier.width(8.dp))
+                        val actionDesc = when (runningState) {
+                            RunningState.STOP -> stringResource(R.string.send)
+                            RunningState.RUNNING -> stringResource(R.string.stop)
+                            else -> stringResource(R.string.stop)
+                        }
+                        Box(
+                            modifier = Modifier
+                                .size(36.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.primary)
+                                .clickable {
+                                    clickVibrate(vibrator)
+                                    onSend(inputMsg.text)
+                                }, contentAlignment = Alignment.Center
+                        ) {
+                            val icon = when (runningState) {
+                                RunningState.STOP -> Icons.Default.ArrowUpward
+                                RunningState.RUNNING -> ImageVector.vectorResource(R.drawable.ic_rectangle)
+                                else -> Icons.AutoMirrored.Filled.ArrowForward
+                            }
+                            if (runningState != RunningState.CONNECTING) {
+                                Icon(
+                                    imageVector = icon,
+                                    contentDescription = actionDesc,
+                                    tint = MaterialTheme.colorScheme.onPrimary,
+                                    modifier = Modifier.size(24.dp)
+                                )
+                            } else {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(24.dp),
+                                    color = MaterialTheme.colorScheme.onPrimary
+                                )
+                            }
                         }
                     }
                 }
             }
         }
     }) { innerPadding ->
-        SelectionContainer {
-            LazyColumn(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(innerPadding)
-                    .padding(horizontal = 12.dp)
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null
-                    ) {
-                        keyboardController?.hide()
-                        focusManager.clearFocus()
-                    }, state = lazyListState
-            ) {
-                items(items = messages.filter { it.role != Role.TOOL }, key = { it.id }) { msg ->
-                    MainScreenMessageItem(msg, toolResults)
-                }
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .padding(horizontal = 12.dp)
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() }, indication = null
+                ) {
+                    keyboardController?.hide()
+                    focusManager.clearFocus()
+                }, state = lazyListState
+        ) {
+            items(items = messages.filter { it.role != Role.TOOL }, key = { it.id }) { msg ->
+                MainScreenMessageItem(
+                    msg = msg,
+                    toolResults = toolResults,
+                    branchInfo = branchInfoMap[msg.id],
+                    onSwitchBranch = onSwitchBranch,
+                    onEditMessage = onEditMessage,
+                    vibrator = vibrator
+                )
             }
         }
     }

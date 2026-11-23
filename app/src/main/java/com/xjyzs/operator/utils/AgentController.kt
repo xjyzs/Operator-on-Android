@@ -113,7 +113,7 @@ scroll↓表示下方还有内容,↑表示上方还有内容,←→同理(要�
 若界面无变化,优先尝试滑动刷新、重试或调整坐标,避免在同一位置重复无效操作
 输入框:手机可能不显示输入法,点击输入框后,可以直接输入文字,无需等待竖线或键盘出现
 浏览器:除非用户明确要求,否则优先使用系统浏览器
-你可以在单轮回复中多次调用工具
+你可以在单轮回复中多次调用工具,系统会按顺序依次调用工具
 启动应用:优先使用launch打开App
 今天的日期是${
         LocalDate.now().format(
@@ -123,13 +123,13 @@ scroll↓表示下方还有内容,↑表示上方还有内容,←→同理(要�
         )
     }"""
 
-    fun send(text: String) {
+    fun send(text: String, branchParentId: Long? = null) {
         if (jobRef.get()?.isActive == true) return
         sessionUsesVirtualDisplay = SharedState._usesVirtualDisplay.value
         setState(RunningState.CONNECTING)
         val job = scope.launch(start = CoroutineStart.LAZY) {
             try {
-                runAgent(text)
+                runAgent(text, branchParentId)
             } finally {
                 jobRef.compareAndSet(coroutineContext.job, null)
                 if (_state.value == RunningState.CONNECTING || _state.value == RunningState.RUNNING) {
@@ -173,7 +173,8 @@ scroll↓表示下方还有内容,↑表示上方还有内容,←→同理(要�
         ChatRepository.append(msg)
     }
 
-    private suspend fun runAgent(text: String) {
+    private suspend fun runAgent(text: String, branchParentId: Long? = null) {
+        var preparedBranchWithoutAppend = false
         try {
             if (sessionUsesVirtualDisplay && InputControlUtils.displayId == -1) {
                 InputControlUtils.init(ctx)
@@ -183,13 +184,19 @@ scroll↓表示下方还有内容,↑表示上方还有内容,←→同理(要�
                     DisplayMetricsStore.densityDpi
                 )
                 if (InputControlUtils.displayId == -1) {
-                    throw IllegalStateException("虚拟屏创建失败")
+                    throw IllegalStateException(ctx.getString(R.string.virtual_display_creation_failed))
                 }
             }
-            ChatRepository.removeTrailing { it.role == Role.USER } // 上次出错/取消遗留的末尾 user
+            if (branchParentId != null) {
+                ChatRepository.prepareBranch(branchParentId)
+                preparedBranchWithoutAppend = true
+            } else {
+                ChatRepository.removeTrailing { it.role == Role.USER } // 上次出错/取消遗留的末尾 user
+            }
             lastMarker = null
             ActionFeedback.reset()
             appendUserMessage(text)
+            preparedBranchWithoutAppend = false
             repeat(MAX_STEPS) {
                 val r = streamOnce()
                 cleanupImages()
@@ -222,8 +229,19 @@ scroll↓表示下方还有内容,↑表示上方还有内容,←→同理(要�
                 appendUserMessage("") // 附最新截图
             }
         } catch (e: Exception) {
-            if (e is CancellationException || !currentCoroutineContext().isActive) onCancelled()
-            else handleError(e)
+            if (e is CancellationException || !currentCoroutineContext().isActive) {
+                if (preparedBranchWithoutAppend) {
+                    withContext(NonCancellable) { ChatRepository.restoreActiveBranch() }
+                    onCancelled(removeTrailingUser = false)
+                } else {
+                    onCancelled()
+                }
+            } else {
+                if (preparedBranchWithoutAppend) {
+                    withContext(NonCancellable) { ChatRepository.restoreActiveBranch() }
+                }
+                handleError(e)
+            }
         }
     }
 
@@ -488,17 +506,20 @@ scroll↓表示下方还有内容,↑表示上方还有内容,←→同理(要�
         }
     }
 
-    private suspend fun onCancelled() = withContext(NonCancellable) {
-        ChatRepository.settle(Status.CANCELLED)
-        ChatRepository.removeTrailing { it.role == Role.USER }
-        restoreIme()
-        setState(RunningState.STOP)
-        NotificationUtils.hideTime()
-        NotificationUtils.update(
-            ctx, ctx.getString(R.string.cancelled), ctx.getString(R.string.cancelled)
-        )
-        ctx.sendBroadcast(Intent("ACTION_SHOW_FLOATING"))
-    }
+    private suspend fun onCancelled(removeTrailingUser: Boolean = true) =
+        withContext(NonCancellable) {
+            ChatRepository.settle(Status.CANCELLED)
+            if (removeTrailingUser) {
+                ChatRepository.removeTrailing(restoreSiblingIfEmpty = true) { it.role == Role.USER }
+            }
+            restoreIme()
+            setState(RunningState.STOP)
+            NotificationUtils.hideTime()
+            NotificationUtils.update(
+                ctx, ctx.getString(R.string.cancelled), ctx.getString(R.string.cancelled)
+            )
+            ctx.sendBroadcast(Intent("ACTION_SHOW_FLOATING"))
+        }
 
     private suspend fun handleError(e: Exception) = withContext(NonCancellable) {
         ChatRepository.settle(Status.ERROR)
@@ -510,7 +531,7 @@ scroll↓表示下方还有内容,↑表示上方还有内容,←→同理(要�
             putExtra("title", ctx.getString(R.string.error_title))
             putExtra(
                 "text",
-                if (e.message?.contains("but no scheme was found") == true) "API 配置有误, 请点击右上角「齿轮」进入设置修改"
+                if (e.message?.contains("but no scheme was found") == true) ctx.getString(R.string.api_config_error)
                 else e.message
             )
         }
@@ -530,7 +551,7 @@ suspend fun buildUserMessage(
     lastMarker = null
     val virtualDisplayId = if (usesVirtualDisplay) {
         InputControlUtils.displayId.takeIf { it != -1 }
-            ?: throw IllegalStateException("虚拟屏不可用")
+            ?: throw IllegalStateException(SharedState.appContext.getString(R.string.virtual_display_unavailable))
     } else null
     val currentAppPackageName = getCurrentPkg(virtualDisplayId)
     CPUFreq.waitForPageStable(packageName = currentAppPackageName)

@@ -90,6 +90,7 @@ fun FloatingPanel(
     val suInstance = ShellExecutor.getInstance()
     val messages by ChatRepository.messages.collectAsState()
     val toolResults by ChatRepository.toolResults.collectAsState()
+    val branchInfoMap by ChatRepository.branchInfo.collectAsState()
     val runningState by AgentController.runningState.collectAsState()
     var textValue by remember { mutableStateOf(TextFieldValue()) }
     val statusBarHeight = remember {
@@ -280,7 +281,24 @@ fun FloatingPanel(
                             verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             items(items =  messages.filter { it.role != Role.TOOL }, key = { it.id }) { msg ->
-                                OverlayMessageItem(msg, toolResults)
+                                OverlayMessageItem(
+                                    msg = msg,
+                                    toolResults = toolResults,
+                                    branchInfo = branchInfoMap[msg.id],
+                                    onSwitchBranch = { msgId, delta ->
+                                        if (AgentController.runningState.value != RunningState.RUNNING &&
+                                            AgentController.runningState.value != RunningState.CONNECTING
+                                        ) {
+                                            if (AgentController.runningState.value == RunningState.TAKE_OVER) {
+                                                AgentController.stop()
+                                            }
+                                            coroutineScope.launch {
+                                                ChatRepository.switchBranch(msgId, delta)
+                                            }
+                                        }
+                                    },
+                                    vibrator = vibrator
+                                )
                             }
                         }
                         LaunchedEffect(messages.size) {

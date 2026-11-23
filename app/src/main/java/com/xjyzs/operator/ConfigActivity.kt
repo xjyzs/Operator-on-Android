@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.wrapContentSize
@@ -206,10 +207,11 @@ fun ConfigUI() {
                 .fillMaxSize()
                 .wrapContentSize(Alignment.Center)
                 .padding(innerPadding)
-                .padding(30.dp)
+                .padding(horizontal = 30.dp)
+                .imePadding()
                 .verticalScroll(scrollState)
         ) {
-            SmallTitle("通用")
+            SmallTitle(stringResource(R.string.general_section))
             var overlayEnabled by remember {
                 mutableStateOf(
                     apiPref.getBoolean(
@@ -219,7 +221,7 @@ fun ConfigUI() {
             }
 
             SwitchRow(
-                "悬浮窗", overlayEnabled, {
+                stringResource(R.string.floating_window), overlayEnabled, {
                     overlayEnabled = it
                     apiPref.edit { putBoolean("overlayEnabled", it) }
                     context.sendBroadcast(Intent("ACTION_UPDATE_FLOATING_STATE").apply {
@@ -240,7 +242,7 @@ fun ConfigUI() {
                             .background(MaterialTheme.colorScheme.surfaceContainerLowest)
                             .padding(horizontal = 20.dp, vertical = 8.dp)
                     ) {
-                        Text("未授予悬浮窗权限")
+                        Text(stringResource(R.string.overlay_permission_not_granted))
                         Text(
                             stringResource(R.string.overlay_permission_desc),
                             style = MaterialTheme.typography.bodySmall,
@@ -257,7 +259,7 @@ fun ConfigUI() {
                                     context.startActivity(intent)
                                 } catch (_: Exception) {
                                 }
-                            }) { Text("去授权") }
+                            }) { Text(stringResource(R.string.grant_permission)) }
                         }
                     }
                 }
@@ -282,9 +284,9 @@ fun ConfigUI() {
                             .background(MaterialTheme.colorScheme.surfaceContainerLowest)
                             .padding(horizontal = 20.dp, vertical = 8.dp)
                     ) {
-                        Text("需要 ADB Keyboard")
+                        Text(stringResource(R.string.adb_keyboard_required_title))
                         Text(
-                            "AI 需要 ADB Keyboard 才能输入文字，如果你需要此功能，请前往 https://github.com/senzhk/ADBKeyBoard/releases/tag/v2.5-dev 下载",
+                            stringResource(R.string.adb_keyboard_required_desc),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -300,7 +302,7 @@ fun ConfigUI() {
                                     context.sendBroadcast(Intent("ACTION_KILL_SELF"))
                                 } catch (_: Exception) {
                                 }
-                            }) { Text("前往下载") }
+                            }) { Text(stringResource(R.string.go_to_download)) }
                         }
                     }
                 }
@@ -319,9 +321,9 @@ fun ConfigUI() {
                             .background(MaterialTheme.colorScheme.surfaceContainerLowest)
                             .padding(horizontal = 20.dp, vertical = 8.dp)
                     ) {
-                        Text("AI 执行中断后，输入法变成 ADB Keyboard 怎么办?")
+                        Text(stringResource(R.string.adb_keyboard_stuck_title))
                         Text(
-                            "在主界面打开右侧边栏，使用右上方的输入法切换器",
+                            stringResource(R.string.adb_keyboard_stuck_desc),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -329,7 +331,10 @@ fun ConfigUI() {
                 }
             }
             Spacer(Modifier.size(8.dp))
-            CardEntry("不尝试获取布局的应用", "也许可以降低被目标应用风控的可能性") {
+            CardEntry(
+                stringResource(R.string.ignored_layout_apps_title),
+                stringResource(R.string.ignored_layout_apps_desc)
+            ) {
                 showAppSelector = true
                 clickVibrate(vibrator)
             }
