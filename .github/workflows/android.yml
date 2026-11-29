@@ -66,6 +66,8 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: 下载所有 APK
         uses: actions/download-artifact@v4
@@ -117,15 +119,95 @@ jobs:
             done < <(find "$dir" -type f -name '*.apk' -print0)
           done
 
-      - name: 获取最后一次 Commit Message
-        id: commit
+      - name: 生成 Release Note
+        id: release_note
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION_NAME: ${{ steps.version.outputs.version_name }}
+          IS_PRERELEASE: ${{ steps.version.outputs.is_prerelease }}
         run: |
-          EOF_MARKER="EOF_$(date +%s%N)"
-          {
-            echo "message<<$EOF_MARKER"
-            printf '%s\n' "$(git log -1 --pretty=%B)"
-            echo "$EOF_MARKER"
-          } >> "$GITHUB_OUTPUT"
+          LAST_TAG=$(gh release list --limit 1 --json tagName --jq '.[0].tagName' 2>/dev/null || echo "")
+          export LAST_TAG
+          python3 - << 'EOF'
+          import os
+          import re
+          import subprocess
+          import uuid
+
+          last_tag = os.environ.get("LAST_TAG", "").strip()
+          version_name = os.environ.get("VERSION_NAME", "").strip()
+          is_prerelease = os.environ.get("IS_PRERELEASE", "false").strip().lower() == "true"
+
+          def run_git(args):
+              res = subprocess.run(["git"] + args, capture_output=True, text=True)
+              return res.stdout if res.returncode == 0 else ""
+
+          raw_commits = ""
+          if last_tag:
+              if not run_git(["rev-parse", "--verify", last_tag]).strip():
+                  run_git(["fetch", "--tags"])
+              raw_commits = run_git(["log", "--no-merges", "--pretty=%B", f"{last_tag}..HEAD"])
+
+          if not raw_commits.strip():
+              if not last_tag:
+                  raw_commits = run_git(["log", "--no-merges", "--pretty=%B"])
+              if not raw_commits.strip():
+                  raw_commits = run_git(["log", "-1", "--pretty=%B"])
+
+          added = []
+          optimized = []
+          fixed = []
+
+          for raw_line in raw_commits.splitlines():
+              line = raw_line.strip()
+              if not line:
+                  continue
+              if re.match(r'^(Signed-off-by|Co-authored-by|Change-Id):', line, re.IGNORECASE):
+                  continue
+              line = re.sub(r'^[-*•]\s+', '', line).strip()
+              if not line:
+                  continue
+
+              if line.startswith("新增"):
+                  added.append(line)
+              elif line.startswith("修复"):
+                  fixed.append(line)
+              elif "新增" in line and "修复" not in line:
+                  added.append(line)
+              elif "修复" in line and "新增" not in line:
+                  fixed.append(line)
+              else:
+                  optimized.append(line)
+
+          sections = []
+          if added:
+              sections.append("# 「新增」\n" + "\n".join(f"- {item}" for item in added))
+          if optimized:
+              sections.append("# 「优化」\n" + "\n".join(f"- {item}" for item in optimized))
+          if fixed:
+              sections.append("# 「修复」\n" + "\n".join(f"- {item}" for item in fixed))
+
+          body = "\n\n".join(sections)
+
+          if is_prerelease:
+              pre_label = "测试"
+              for pattern, label in [
+                  (r'alpha', "Alpha"),
+                  (r'beta', "Beta"),
+                  (r'rc', "RC"),
+                  (r'preview', "Preview"),
+                  (r'dev', "Dev"),
+              ]:
+                  if re.search(pattern, version_name, re.IGNORECASE):
+                      pre_label = label
+                      break
+              notice = f"> 当前版本为 {pre_label} 版，可能存在较多 bug，请谨慎更新"
+              body = f"{body}\n\n{notice}" if body else notice
+
+          delimiter = f"EOF_{uuid.uuid4().hex}"
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as f:
+              f.write(f"body<<{delimiter}\n{body}\n{delimiter}\n")
+          EOF
 
       - name: 创建 GitHub Release
         uses: softprops/action-gh-release@v2
@@ -135,5 +217,5 @@ jobs:
           tag_name: ${{ steps.version.outputs.tag_name }}
           name: ${{ steps.version.outputs.tag_name }}
           prerelease: ${{ steps.version.outputs.is_prerelease == 'true' }}
-          body: ${{ steps.commit.outputs.message }}
+          body: ${{ steps.release_note.outputs.body }}
           files: apks/*.apk

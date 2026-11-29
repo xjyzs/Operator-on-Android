@@ -152,11 +152,14 @@ import com.xjyzs.operator.utils.execute.ShellExecutor
 import com.xjyzs.operator.utils.execute.ShellType
 import com.xjyzs.operator.utils.getInstalledApps
 import com.xjyzs.operator.utils.ui.AppSelectorDialog
+import com.xjyzs.operator.utils.ui.ChatAutoScrollEffect
+import com.xjyzs.operator.utils.ui.ChatAutoScrollState
 import com.xjyzs.operator.utils.ui.LeftDrawer
 import com.xjyzs.operator.utils.ui.MainScreenMessageItem
 import com.xjyzs.operator.utils.ui.VirtualDisplayViewer
 import com.xjyzs.operator.utils.ui.mainButtonAction
 import com.xjyzs.operator.utils.ui.parseContent
+import com.xjyzs.operator.utils.ui.rememberChatAutoScrollState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -241,6 +244,7 @@ fun MainUI() {
     var editingMessage by remember { mutableStateOf<ChatMessage?>(null) }
     val inputFocusRequester = remember { FocusRequester() }
     val lazyListState = rememberLazyListState()
+    val autoScrollState = rememberChatAutoScrollState()
 
     var sessionsList by remember { mutableStateOf<List<SessionItem>>(emptyList()) }
     var titleRefreshTick by remember { mutableIntStateOf(0) }
@@ -380,17 +384,8 @@ fun MainUI() {
         }
     }
 
-    LaunchedEffect(messages.size) {
-        if (messages.isNotEmpty()) {
-            lazyListState.scrollToItem(messages.lastIndex)
-        }
-    }
-
-    val lastMsgLength = messages.lastOrNull()?.text?.length ?: 0
-    LaunchedEffect(lastMsgLength) {
-        if (messages.isNotEmpty() && !lazyListState.isScrollInProgress) {
-            lazyListState.scrollToItem(messages.lastIndex)
-        }
+    LaunchedEffect(currentSessionId) {
+        autoScrollState.shouldAutoScroll = true
     }
 
     val firstUserMsgText = messages.firstOrNull { it.role == Role.USER }?.text
@@ -649,11 +644,8 @@ fun MainUI() {
                                                         ).show()
                                                     } else {
                                                         editingMessage = null
+                                                        autoScrollState.shouldAutoScroll = true
                                                         ChatRepository.switchSession(sid)
-                                                        delay(50.milliseconds)
-                                                        if (messages.isNotEmpty()) {
-                                                            lazyListState.scrollToItem(messages.lastIndex)
-                                                        }
                                                     }
                                                 }
                                             }
@@ -756,6 +748,7 @@ fun MainUI() {
                             },
                             inputFocusRequester = inputFocusRequester,
                             lazyListState = lazyListState,
+                            autoScrollState = autoScrollState,
                             vibrator = vibrator,
                             keyboardController = keyboardController,
                             focusManager = focusManager
@@ -1155,6 +1148,7 @@ fun MainScaffold(
     onSelectReasoningTier: (providerId: String, modelId: String, tier: String?) -> Unit,
     inputFocusRequester: FocusRequester,
     lazyListState: LazyListState,
+    autoScrollState: ChatAutoScrollState,
     vibrator: Vibrator,
     keyboardController: androidx.compose.ui.platform.SoftwareKeyboardController?,
     focusManager: androidx.compose.ui.focus.FocusManager
@@ -1502,6 +1496,7 @@ fun MainScaffold(
             }
         }
     }) { innerPadding ->
+        val visibleMessages = remember(messages) { messages.filter { it.role != Role.TOOL } }
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
@@ -1514,7 +1509,7 @@ fun MainScaffold(
                     focusManager.clearFocus()
                 }, state = lazyListState
         ) {
-            items(items = messages.filter { it.role != Role.TOOL }, key = { it.id }) { msg ->
+            items(items = visibleMessages, key = { it.id }) { msg ->
                 MainScreenMessageItem(
                     msg = msg,
                     toolResults = toolResults,
@@ -1524,7 +1519,19 @@ fun MainScaffold(
                     vibrator = vibrator
                 )
             }
+            if (visibleMessages.isNotEmpty()) {
+                item(key = "__bottom_anchor__") {
+                    Spacer(Modifier.height(0.dp))
+                }
+            }
         }
+        ChatAutoScrollEffect(
+            lazyListState = lazyListState,
+            autoScrollState = autoScrollState,
+            visibleMessages = visibleMessages,
+            toolResults = toolResults,
+            branchInfoMap = branchInfoMap
+        )
     }
 }
 

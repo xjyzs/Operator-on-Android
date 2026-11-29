@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -33,7 +34,6 @@ import androidx.compose.material.icons.filled.CopyAll
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Error
 import androidx.compose.material.icons.filled.PhoneAndroid
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -47,10 +47,14 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextField
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -75,6 +79,8 @@ import com.xjyzs.operator.utils.InputControlUtils
 import com.xjyzs.operator.utils.NotificationUtils
 import com.xjyzs.operator.utils.RunningState
 import com.xjyzs.operator.utils.clickVibrate
+import com.xjyzs.operator.utils.data.BranchInfo
+import com.xjyzs.operator.utils.data.ChatMessage
 import com.xjyzs.operator.utils.data.DisplayMetricsStore
 import com.xjyzs.operator.utils.data.SharedState
 import com.xjyzs.operator.utils.data.SharedState.ime
@@ -84,6 +90,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -572,4 +579,75 @@ fun Drawable.toComposeImageBitmap(): ImageBitmap {
     setBounds(0, 0, canvas.width, canvas.height)
     draw(canvas)
     return bitmap.asImageBitmap()
+}
+
+@Stable
+class ChatAutoScrollState {
+    var shouldAutoScroll by mutableStateOf(true)
+    internal var isProgrammaticScroll = false
+}
+
+@Composable
+fun rememberChatAutoScrollState(): ChatAutoScrollState = remember { ChatAutoScrollState() }
+
+@Composable
+fun ChatAutoScrollEffect(
+    lazyListState: LazyListState,
+    autoScrollState: ChatAutoScrollState,
+    visibleMessages: List<ChatMessage>,
+    toolResults: Map<String, String>,
+    branchInfoMap: Map<Long, BranchInfo>
+) {
+    val currentAnchorIndex by rememberUpdatedState(visibleMessages.size)
+
+    suspend fun scrollToBottom(anchorIndex: Int) {
+        if (anchorIndex <= 0) return
+        autoScrollState.isProgrammaticScroll = true
+        try {
+            lazyListState.scrollToItem(anchorIndex)
+        } finally {
+            autoScrollState.isProgrammaticScroll = false
+        }
+    }
+
+    LaunchedEffect(lazyListState, autoScrollState) {
+        snapshotFlow {
+            Triple(
+                lazyListState.isScrollInProgress,
+                lazyListState.canScrollForward,
+                lazyListState.layoutInfo.totalItemsCount
+            )
+        }.collect { (inProgress, canScrollForward, totalItems) ->
+            if (autoScrollState.isProgrammaticScroll) return@collect
+            if (totalItems == 0 || !canScrollForward) {
+                autoScrollState.shouldAutoScroll = true
+            } else if (inProgress) {
+                autoScrollState.shouldAutoScroll = false
+            }
+        }
+    }
+
+    val lastVisibleMsg = visibleMessages.lastOrNull()
+    val lastToolResults = remember(lastVisibleMsg, toolResults) {
+        lastVisibleMsg?.toolCalls?.map { toolResults[it.id] }
+    }
+    val lastBranchInfo = lastVisibleMsg?.let { branchInfoMap[it.id] }
+
+    LaunchedEffect(visibleMessages.size, lastVisibleMsg, lastToolResults, lastBranchInfo) {
+        if (visibleMessages.isNotEmpty() && autoScrollState.shouldAutoScroll && !lazyListState.isScrollInProgress) {
+            scrollToBottom(visibleMessages.size)
+        }
+    }
+
+    LaunchedEffect(lazyListState, autoScrollState) {
+        snapshotFlow { lazyListState.layoutInfo.viewportSize.height }
+            .distinctUntilChanged()
+            .collect { viewportHeight ->
+                if (viewportHeight > 0 && currentAnchorIndex > 0 &&
+                    autoScrollState.shouldAutoScroll && !lazyListState.isScrollInProgress
+                ) {
+                    scrollToBottom(currentAnchorIndex)
+                }
+            }
+    }
 }

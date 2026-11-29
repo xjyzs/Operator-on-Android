@@ -245,7 +245,7 @@ object ChatRepository {
     /**
      * 更新上下文
      *
-     * [persist] 是否存入数据库，如果是工具调用忽略 persist，直接存入数据库
+     * [persist] 是否存入数据库
      */
     suspend fun update(id: Long, persist: Boolean = false, f: (ChatMessage) -> ChatMessage) {
         repoMutex.withLock {
@@ -262,8 +262,7 @@ object ChatRepository {
                 val next = updated ?: f(currentList[i]).also { updated = it }
                 _messages.value = currentList.toMutableList().also { it[i] = next }
             }
-            val shouldPersist = persist || (updated?.toolCalls?.isNotEmpty() == true)
-            if (shouldPersist) updated?.let { dao.update(it.toEntity(sessionId)) }
+            if (persist) updated?.let { dao.update(it.toEntity(sessionId)) }
         }
     }
 
@@ -303,6 +302,16 @@ object ChatRepository {
     /** 取消/出错后收尾 */
     suspend fun settle(status: Status) {
         repoMutex.withLock {
+            val tail = _messages.value.lastOrNull()
+            if (tail != null && tail.role == Role.ASSISTANT && tail.status == Status.STREAMING && tail.toolCalls.isNotEmpty()) {
+                val cleaned = tail.copy(toolCalls = emptyList())
+                val idxAll = allSessionMessages.indexOfLast { it.id == tail.id }
+                if (idxAll >= 0) {
+                    allSessionMessages = allSessionMessages.toMutableList().also { it[idxAll] = cleaned }
+                }
+                _messages.value = _messages.value.dropLast(1) + cleaned
+                dao.update(cleaned.toEntity(sessionId))
+            }
             removeTrailingLocked(restoreSiblingIfEmpty = false) {
                 it.role == Role.ASSISTANT && it.text.isBlank() && it.toolCalls.isEmpty()
             }

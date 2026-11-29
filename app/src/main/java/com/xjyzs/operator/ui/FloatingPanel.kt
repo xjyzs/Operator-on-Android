@@ -71,7 +71,9 @@ import android.view.WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
 import com.xjyzs.operator.RemoteBridge
 import com.xjyzs.operator.RemoteCommand
 import com.xjyzs.operator.utils.data.Role
+import com.xjyzs.operator.utils.ui.ChatAutoScrollEffect
 import com.xjyzs.operator.utils.ui.mainButtonAction
+import com.xjyzs.operator.utils.ui.rememberChatAutoScrollState
 
 @Composable
 fun FloatingPanel(
@@ -89,8 +91,10 @@ fun FloatingPanel(
     val resources = context.resources
     val suInstance = ShellExecutor.getInstance()
     val messages by ChatRepository.messages.collectAsState()
+    val visibleMessages = remember(messages) { messages.filter { it.role != Role.TOOL } }
     val toolResults by ChatRepository.toolResults.collectAsState()
     val branchInfoMap by ChatRepository.branchInfo.collectAsState()
+    val currentSessionId by ChatRepository.currentSessionIdState.collectAsState()
     val runningState by AgentController.runningState.collectAsState()
     var textValue by remember { mutableStateOf(TextFieldValue()) }
     val statusBarHeight = remember {
@@ -152,6 +156,11 @@ fun FloatingPanel(
         checkBoundsAndSnap()
     }
     val lazyListState = rememberLazyListState()
+    val autoScrollState = rememberChatAutoScrollState()
+
+    LaunchedEffect(currentSessionId) {
+        autoScrollState.shouldAutoScroll = true
+    }
 
     val focusManager = LocalFocusManager.current
     suspend fun clearInputFocusAndAwait() {
@@ -280,7 +289,7 @@ fun FloatingPanel(
                             state = lazyListState,
                             verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            items(items =  messages.filter { it.role != Role.TOOL }, key = { it.id }) { msg ->
+                            items(items = visibleMessages, key = { it.id }) { msg ->
                                 OverlayMessageItem(
                                     msg = msg,
                                     toolResults = toolResults,
@@ -300,10 +309,19 @@ fun FloatingPanel(
                                     vibrator = vibrator
                                 )
                             }
+                            if (visibleMessages.isNotEmpty()) {
+                                item(key = "__bottom_anchor__") {
+                                    Spacer(Modifier.height(0.dp))
+                                }
+                            }
                         }
-                        LaunchedEffect(messages.size) {
-                            if (messages.isNotEmpty()) lazyListState.scrollToItem(messages.lastIndex)
-                        }
+                        ChatAutoScrollEffect(
+                            lazyListState = lazyListState,
+                            autoScrollState = autoScrollState,
+                            visibleMessages = visibleMessages,
+                            toolResults = toolResults,
+                            branchInfoMap = branchInfoMap
+                        )
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()

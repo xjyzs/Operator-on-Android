@@ -114,9 +114,9 @@ interface MessageDao {
     suspend fun maxSessionId(): Long?
 
     /**
-     * 将上次进程被杀时遗留的流式消息设为 CANCELLED
+     * 将上次进程被杀时遗留的流式消息设为 CANCELLED，并清除未执行完的工具调用
      */
-    @Query("UPDATE messages SET status = 'CANCELLED' WHERE status = 'STREAMING'")
+    @Query("UPDATE messages SET status = 'CANCELLED', toolCallsJson = NULL WHERE status = 'STREAMING'")
     suspend fun fixStreaming()
 
     @Query("SELECT DISTINCT sessionId FROM messages ORDER BY sessionId DESC")

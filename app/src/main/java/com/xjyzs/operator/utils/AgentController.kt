@@ -260,9 +260,11 @@ scroll↓表示下方还有内容,↑表示上方还有内容,←→同理(要�
 
     // 单轮流式请求处理
     private class ToolCallAcc {
-        var id = "";
-        var name = "";
+        var id = ""
+        val fallbackId = "call_" + UUID.randomUUID().toString().take(8)
+        var name = ""
         val args = StringBuilder()
+        fun resolvedId() = id.ifEmpty { fallbackId }
     }
 
     private class StreamResult(val toolCalls: List<ToolCall>)
@@ -350,27 +352,7 @@ scroll↓表示下方还有内容,↑表示上方还有内容,←→同理(要�
                         updated = true
                     }
 
-                    if (updated) {
-                        val curReasoning = reasoningContent.toString().takeIf { it.isNotEmpty() }
-                        val id = assistantId
-                        if (id == null) {
-                            assistantId = ChatRepository.append(
-                                ChatMessage(
-                                    role = Role.ASSISTANT,
-                                    text = text.toString(),
-                                    reasoningContent = curReasoning,
-                                    status = Status.STREAMING
-                                )
-                            ).id
-                        } else {
-                            ChatRepository.update(id) {
-                                it.copy(
-                                    text = text.toString(), reasoningContent = curReasoning
-                                )
-                            }
-                        }
-                    }
-
+                    var toolUpdated = false
                     delta.getAsJsonArray("tool_calls")?.forEach { e ->
                         val o = e.asJsonObject
                         val acc = accs.getOrPut(o.get("index")?.asInt ?: 0) { ToolCallAcc() }
@@ -384,15 +366,52 @@ scroll↓表示下方还有内容,↑表示上方还有内容,←→同理(要�
                                 if (firstTokenTimeNs == 0L && fnName.isNotEmpty()) {
                                     firstTokenTimeNs = System.nanoTime()
                                 }
-                                if (acc.name.isEmpty()) acc.name = fnName
+                                if (acc.name.isEmpty() && fnName.isNotEmpty()) {
+                                    acc.name = fnName
+                                    toolUpdated = true
+                                }
                             }
                             f.get("arguments")
                                 ?.takeIf { !it.isJsonNull }?.asString?.let { argsPiece ->
                                     if (firstTokenTimeNs == 0L && argsPiece.isNotEmpty()) {
                                         firstTokenTimeNs = System.nanoTime()
                                     }
-                                    acc.args.append(argsPiece)
+                                    if (argsPiece.isNotEmpty()) {
+                                        acc.args.append(argsPiece)
+                                        if (acc.name.isNotEmpty()) toolUpdated = true
+                                    }
                                 }
+                        }
+                    }
+
+                    if (updated || toolUpdated) {
+                        val curReasoning = reasoningContent.toString().takeIf { it.isNotEmpty() }
+                        val curCalls = accs.values.filter { it.name.isNotEmpty() }.map {
+                            ToolCall(
+                                it.resolvedId(),
+                                it.name,
+                                it.args.toString().ifBlank { "{}" }
+                            )
+                        }
+                        val id = assistantId
+                        if (id == null) {
+                            assistantId = ChatRepository.append(
+                                ChatMessage(
+                                    role = Role.ASSISTANT,
+                                    text = text.toString(),
+                                    reasoningContent = curReasoning,
+                                    toolCalls = curCalls,
+                                    status = Status.STREAMING
+                                )
+                            ).id
+                        } else {
+                            ChatRepository.update(id) {
+                                it.copy(
+                                    text = text.toString(),
+                                    reasoningContent = curReasoning,
+                                    toolCalls = curCalls
+                                )
+                            }
                         }
                     }
                 }
@@ -421,7 +440,7 @@ scroll↓表示下方还有内容,↑表示上方还有内容,←→同理(要�
 
         val calls = accs.values.filter { it.name.isNotEmpty() }.map {
             ToolCall(
-                it.id.ifEmpty { "call_" + UUID.randomUUID().toString().take(8) },
+                it.resolvedId(),
                 it.name,
                 it.args.toString().ifBlank { "{}" })
         }
