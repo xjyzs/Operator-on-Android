@@ -15,6 +15,7 @@ import com.xjyzs.operator.utils.data.ChatMessage
 import com.xjyzs.operator.utils.data.ChatRepository
 import com.xjyzs.operator.utils.data.DisplayMetricsStore
 import com.xjyzs.operator.utils.data.ImageMarker
+import com.xjyzs.operator.utils.data.ModelConfigRepository
 import com.xjyzs.operator.utils.data.Role
 import com.xjyzs.operator.utils.data.SharedState
 import com.xjyzs.operator.utils.data.Status
@@ -176,6 +177,7 @@ scroll↓表示下方还有内容,↑表示上方还有内容,←→同理(要�
     private suspend fun runAgent(text: String, branchParentId: Long? = null) {
         var preparedBranchWithoutAppend = false
         try {
+            ModelConfigRepository.awaitLoaded()
             if (sessionUsesVirtualDisplay && InputControlUtils.displayId == -1) {
                 InputControlUtils.init(ctx)
                 InputControlUtils.createVirtualDisplay(
@@ -197,8 +199,9 @@ scroll↓表示下方还有内容,↑表示上方还有内容,←→同理(要�
             ActionFeedback.reset()
             appendUserMessage(text)
             preparedBranchWithoutAppend = false
+            val targetSessionId = ChatRepository.currentSessionIdState.value
             repeat(MAX_STEPS) {
-                val r = streamOnce()
+                val r = streamOnce(targetSessionId)
                 cleanupImages()
 
                 // 未调用工具即视为完成
@@ -265,17 +268,20 @@ scroll↓表示下方还有内容,↑表示上方还有内容,←→同理(要�
     private class StreamResult(val toolCalls: List<ToolCall>)
 
     private fun buildBody(): String = sharedGson.toJson(
-        mapOf(
-            "model" to SharedState.model,
-            "messages" to ChatRepository.messages.value.toApiMessages(systemPrompt()),
-            "tools" to AgentTools.all,
-            "tool_choice" to "auto",
-            "stream" to true,
-            "stream_options" to mapOf("include_usage" to true),
-        )
+        buildMap {
+            put("model", SharedState.model)
+            put("messages", ChatRepository.messages.value.toApiMessages(systemPrompt()))
+            put("tools", AgentTools.all)
+            put("tool_choice", "auto")
+            put("stream", true)
+            put("stream_options", mapOf("include_usage" to true))
+            SharedState.reasoningEffort?.takeIf { it.isNotBlank() }?.let { effort ->
+                put("reasoning_effort", effort)
+            }
+        }
     )
 
-    private suspend fun streamOnce(): StreamResult {
+    private suspend fun streamOnce(targetSessionId: Long): StreamResult {
         val body = buildBody().toRequestBody("application/json".toMediaTypeOrNull())
         val call = sharedOkHttpClient.newCall(
             Request.Builder().url(SharedState.apiUrl).post(body)
@@ -287,6 +293,11 @@ scroll↓表示下方还有内容,↑表示上方还有内容,←→同理(要�
         val reasoningContent = StringBuilder()
         val accs = sortedMapOf<Int, ToolCallAcc>()
         var assistantId: Long? = null
+        val requestStartTimeNs = System.nanoTime()
+        var firstTokenTimeNs = 0L
+        var turnCompletionTokens = 0L
+        var turnPromptTokens = 0L
+        var turnCachedTokens = 0L
         try {
             call.execute().use { response ->
                 if (!response.isSuccessful) throw IOException(response.body.string())
@@ -301,26 +312,43 @@ scroll↓表示下方还有内容,↑表示上方还有内容,←→同理(要�
                     val json = runCatching { JsonParser.parseString(data).asJsonObject }.getOrNull()
                         ?: continue
 
-                    SharedState.recordUsage(json)
+                    runCatching {
+                        val usage = json.getAsJsonObject("usage")?.takeIf { !it.isJsonNull }
+                        if (usage != null) {
+                            usage.get("completion_tokens")?.takeIf { it.isJsonPrimitive }?.asLong
+                                ?.let { turnCompletionTokens = it }
+                            usage.get("prompt_tokens")?.takeIf { it.isJsonPrimitive }?.asLong
+                                ?.let { turnPromptTokens = it }
+                            val details = usage.getAsJsonObject("prompt_tokens_details")
+                                ?.takeIf { !it.isJsonNull }
+                            val cached = details?.get("cached_tokens")
+                                ?.takeIf { it.isJsonPrimitive }?.asLong
+                                ?: usage.get("prompt_cache_hit_tokens")
+                                    ?.takeIf { it.isJsonPrimitive }?.asLong
+                            if (cached != null) turnCachedTokens = cached
+                        }
+                    }
 
                     val delta = json.getAsJsonArray("choices")
                         ?.firstOrNull()?.asJsonObject?.getAsJsonObject("delta") ?: continue
 
                     var updated = false
 
-                    delta.get("reasoning_content")
+                    val reasoningPiece = delta.get("reasoning_content")
                         ?.takeIf { !it.isJsonNull }?.asString?.takeIf { it.isNotEmpty() }
-                        ?.let { piece ->
-                            reasoningContent.append(piece)
-                            updated = true
-                        }
+                    if (reasoningPiece != null) {
+                        if (firstTokenTimeNs == 0L) firstTokenTimeNs = System.nanoTime()
+                        reasoningContent.append(reasoningPiece)
+                        updated = true
+                    }
 
-                    delta.get("content")
+                    val contentPiece = delta.get("content")
                         ?.takeIf { !it.isJsonNull }?.asString?.takeIf { it.isNotEmpty() }
-                        ?.let { piece ->
-                            text.append(piece)
-                            updated = true
-                        }
+                    if (contentPiece != null) {
+                        if (firstTokenTimeNs == 0L) firstTokenTimeNs = System.nanoTime()
+                        text.append(contentPiece)
+                        updated = true
+                    }
 
                     if (updated) {
                         val curReasoning = reasoningContent.toString().takeIf { it.isNotEmpty() }
@@ -346,20 +374,49 @@ scroll↓表示下方还有内容,↑表示上方还有内容,←→同理(要�
                     delta.getAsJsonArray("tool_calls")?.forEach { e ->
                         val o = e.asJsonObject
                         val acc = accs.getOrPut(o.get("index")?.asInt ?: 0) { ToolCallAcc() }
-                        o.get("id")?.takeIf { !it.isJsonNull }?.asString?.takeIf { it.isNotEmpty() }
-                            ?.let { acc.id = it }
+                        val tcId = o.get("id")?.takeIf { !it.isJsonNull }?.asString?.takeIf { it.isNotEmpty() }
+                        if (tcId != null) {
+                            if (firstTokenTimeNs == 0L) firstTokenTimeNs = System.nanoTime()
+                            acc.id = tcId
+                        }
                         o.getAsJsonObject("function")?.let { f ->
-                            f.get("name")?.takeIf { !it.isJsonNull }?.asString?.let {
-                                if (acc.name.isEmpty()) acc.name = it
+                            f.get("name")?.takeIf { !it.isJsonNull }?.asString?.let { fnName ->
+                                if (firstTokenTimeNs == 0L && fnName.isNotEmpty()) {
+                                    firstTokenTimeNs = System.nanoTime()
+                                }
+                                if (acc.name.isEmpty()) acc.name = fnName
                             }
                             f.get("arguments")
-                                ?.takeIf { !it.isJsonNull }?.asString?.let { acc.args.append(it) }
+                                ?.takeIf { !it.isJsonNull }?.asString?.let { argsPiece ->
+                                    if (firstTokenTimeNs == 0L && argsPiece.isNotEmpty()) {
+                                        firstTokenTimeNs = System.nanoTime()
+                                    }
+                                    acc.args.append(argsPiece)
+                                }
                         }
                     }
                 }
             }
         } finally {
             callRef.compareAndSet(call, null)
+        }
+
+        val streamEndTimeNs = System.nanoTime()
+        val hasTtft = firstTokenTimeNs > 0L
+        val ttftNs = if (hasTtft) (firstTokenTimeNs - requestStartTimeNs).coerceAtLeast(0L) else 0L
+        val genDurationNs = if (hasTtft && turnCompletionTokens > 0L) {
+            (streamEndTimeNs - firstTokenTimeNs).coerceAtLeast(1L)
+        } else 0L
+        if (turnCompletionTokens > 0L || turnPromptTokens > 0L || turnCachedTokens > 0L || hasTtft) {
+            ChatRepository.recordSessionTokens(
+                targetSessionId = targetSessionId,
+                completionTokens = turnCompletionTokens,
+                promptTokens = turnPromptTokens,
+                cachedTokens = turnCachedTokens,
+                generationDurationNs = genDurationNs,
+                ttftNs = ttftNs,
+                hasTtft = hasTtft
+            )
         }
 
         val calls = accs.values.filter { it.name.isNotEmpty() }.map {

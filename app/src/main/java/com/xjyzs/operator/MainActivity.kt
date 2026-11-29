@@ -17,6 +17,7 @@ import androidx.activity.compose.ReportDrawn
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -28,6 +29,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -38,6 +40,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
@@ -50,13 +53,16 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.DropdownMenu
@@ -71,6 +77,8 @@ import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SplitButtonDefaults
+import androidx.compose.material3.SplitButtonLayout
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -97,6 +105,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -119,6 +128,8 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.xjyzs.operator.ui.ModelSelectorDialog
+import com.xjyzs.operator.ui.ReasoningTierSelectorDialog
 import com.xjyzs.operator.ui.theme.OperatorTheme
 import com.xjyzs.operator.utils.AgentController
 import com.xjyzs.operator.utils.AppInfo
@@ -129,7 +140,11 @@ import com.xjyzs.operator.utils.data.BranchInfo
 import com.xjyzs.operator.utils.data.ChatMessage
 import com.xjyzs.operator.utils.data.ChatRepository
 import com.xjyzs.operator.utils.data.DisplayMetricsStore
+import com.xjyzs.operator.utils.data.ModelConfigRepository
+import com.xjyzs.operator.utils.data.ModelsStoreData
+import com.xjyzs.operator.utils.data.REASONING_DEFAULT_KEY
 import com.xjyzs.operator.utils.data.Role
+import com.xjyzs.operator.utils.data.SessionTokens
 import com.xjyzs.operator.utils.data.SharedState
 import com.xjyzs.operator.utils.data.SharedState.apiPref
 import com.xjyzs.operator.utils.execute.CPUFreq
@@ -147,6 +162,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import rikka.shizuku.Shizuku
+import java.util.Locale
 import kotlin.time.Duration.Companion.milliseconds
 
 class MainActivity : ComponentActivity() {
@@ -191,7 +207,6 @@ fun MainUI() {
         remember { context.getSharedPreferences("session_titles", Context.MODE_PRIVATE) }
 
     var accessibilityDialog by remember { mutableStateOf(false) }
-    var clearTokensDialog by remember { mutableStateOf(false) }
     var imeDialog by remember { mutableStateOf(false) }
     var showUrlDialog by remember { mutableStateOf(false) }
     var showDialog by remember { mutableStateOf(false) }
@@ -219,6 +234,8 @@ fun MainUI() {
     val branchInfoMap by ChatRepository.branchInfo.collectAsStateWithLifecycle()
     val runningState by AgentController.runningState.collectAsStateWithLifecycle()
     val currentSessionId by ChatRepository.currentSessionIdState.collectAsStateWithLifecycle()
+    val sessionTokens by ChatRepository.sessionTokens.collectAsStateWithLifecycle()
+    val modelsData by ModelConfigRepository.data.collectAsStateWithLifecycle()
 
     var inputMsg by remember { mutableStateOf(TextFieldValue("")) }
     var editingMessage by remember { mutableStateOf<ChatMessage?>(null) }
@@ -433,30 +450,6 @@ fun MainUI() {
         }, text = { Text(stringResource(R.string.accessibility_permission_text)) })
     }
 
-    if (clearTokensDialog) {
-        AlertDialog(
-            onDismissRequest = { clearTokensDialog = false },
-            confirmButton = {
-                TextButton({
-                    clearTokensDialog = false
-                    SharedState.clearTokens()
-                    apiPref.edit {
-                        putLong("promptTokens", 0)
-                        putLong("cachedTokens", 0)
-                        putLong("imageTokens", 0)
-                        putLong("completionTokens", 0)
-                    }
-                }) { Text(stringResource(R.string.confirm)) }
-            },
-            dismissButton = {
-                TextButton({ clearTokensDialog = false }) {
-                    Text(stringResource(R.string.cancel))
-                }
-            },
-            title = { Text(stringResource(R.string.clear_tokens_title)) },
-            text = { Text(stringResource(R.string.clear_tokens_text)) })
-    }
-
     if (imeDialog) {
         AlertDialog(
             onDismissRequest = { imeDialog = false },
@@ -600,6 +593,7 @@ fun MainUI() {
                             if (shouldComposeRightDrawer) {
                                 RightDrawerContent(
                                     usesVirtualScreen = SharedState.usesVirtualDisplay.collectAsStateWithLifecycle().value,
+                                    sessionTokens = sessionTokens,
                                     onViewVirtualScreen = {
                                         scope.launch { rightDrawerState.close() }
                                         showVirtualScreenPreview = true
@@ -612,7 +606,6 @@ fun MainUI() {
                                     onSelectIme = { ime ->
                                         scope.launch { executor.execute("ime set $ime") }
                                     },
-                                    onClearTokens = { clearTokensDialog = true },
                                     onShowUrlDialog = { showUrlDialog = true },
                                     onToggleServer = {
                                         scope.launch {
@@ -748,6 +741,19 @@ fun MainUI() {
                                 }
                             },
                             onSend = handleMainButton,
+                            modelsData = modelsData,
+                            onSelectModel = { providerId, modelId ->
+                                scope.launch {
+                                    ModelConfigRepository.setActiveModel(providerId, modelId)
+                                }
+                            },
+                            onSelectReasoningTier = { providerId, modelId, tier ->
+                                scope.launch {
+                                    ModelConfigRepository.setModelReasoningTier(
+                                        providerId, modelId, tier
+                                    )
+                                }
+                            },
                             inputFocusRequester = inputFocusRequester,
                             lazyListState = lazyListState,
                             vibrator = vibrator,
@@ -859,10 +865,10 @@ fun LeftDrawerContent(
 @Composable
 fun RightDrawerContent(
     usesVirtualScreen: Boolean,
+    sessionTokens: SessionTokens,
     onViewVirtualScreen: () -> Unit,
     onLaunchApp: () -> Unit,
     onSelectIme: (String) -> Unit,
-    onClearTokens: () -> Unit,
     onShowUrlDialog: () -> Unit,
     onToggleServer: () -> Unit,
     onOpenSettings: () -> Unit
@@ -928,6 +934,23 @@ fun RightDrawerContent(
             Spacer(Modifier.height(10.dp))
 
             // Tokens
+            val cacheHitText = if (sessionTokens.promptTokens > 0L) {
+                String.format(Locale.US, "%.1f%%", sessionTokens.cacheHitPercent)
+            } else {
+                "0%"
+            }
+            val speedText = if (sessionTokens.generationDurationNs > 0L && sessionTokens.completionTokens > 0L) {
+                String.format(Locale.US, "%.1f tok/s", sessionTokens.outputSpeedTokPerSec)
+            } else {
+                "0 tok/s"
+            }
+            val ttftText = if (sessionTokens.ttftCount > 0L) {
+                val ms = sessionTokens.avgTtftMs
+                if (ms < 1000.0) String.format(Locale.US, "%.0f ms", ms)
+                else String.format(Locale.US, "%.2f s", ms / 1000.0)
+            } else {
+                "0 ms"
+            }
             Column(
                 Modifier
                     .fillMaxWidth()
@@ -945,23 +968,20 @@ fun RightDrawerContent(
                         fontWeight = FontWeight.Medium,
                         modifier = Modifier.padding(start = 4.dp)
                     )
-                    Spacer(Modifier.weight(1f))
-                    TextButton(onClick = onClearTokens) {
-                        Text(stringResource(R.string.clear), fontSize = 15.sp)
-                    }
                 }
                 Row(modifier = Modifier.fillMaxWidth()) {
                     Column(Modifier.weight(1f)) {
                         Text(
-                            stringResource(R.string.completion_label),
+                            stringResource(R.string.output_label),
                             color = MaterialTheme.colorScheme.secondary,
                             fontSize = 13.sp,
                             modifier = Modifier.padding(start = 4.dp)
                         )
-                        val completionTokens by SharedState.completionTokens.collectAsStateWithLifecycle()
                         Text(
-                            completionTokens.toString(),
+                            sessionTokens.completionTokens.toString(),
                             fontSize = 18.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.padding(start = 4.dp)
                         )
                     }
@@ -972,10 +992,11 @@ fun RightDrawerContent(
                             fontSize = 13.sp,
                             modifier = Modifier.padding(start = 4.dp)
                         )
-                        val promptTokens by SharedState.promptTokens.collectAsStateWithLifecycle()
                         Text(
-                            promptTokens.toString(),
+                            sessionTokens.promptTokens.toString(),
                             fontSize = 18.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.padding(start = 4.dp)
                         )
                     }
@@ -984,15 +1005,16 @@ fun RightDrawerContent(
                 Row(modifier = Modifier.fillMaxWidth()) {
                     Column(Modifier.weight(1f)) {
                         Text(
-                            stringResource(R.string.image_label),
+                            stringResource(R.string.cache_hit_label),
                             color = MaterialTheme.colorScheme.secondary,
                             fontSize = 13.sp,
                             modifier = Modifier.padding(start = 4.dp)
                         )
-                        val imageTokens by SharedState.imageTokens.collectAsStateWithLifecycle()
                         Text(
-                            imageTokens.toString(),
+                            cacheHitText,
                             fontSize = 18.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.padding(start = 4.dp)
                         )
                     }
@@ -1003,10 +1025,44 @@ fun RightDrawerContent(
                             fontSize = 13.sp,
                             modifier = Modifier.padding(start = 4.dp)
                         )
-                        val cachedTokens by SharedState.cachedTokens.collectAsStateWithLifecycle()
                         Text(
-                            cachedTokens.toString(),
+                            sessionTokens.cachedTokens.toString(),
                             fontSize = 18.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(start = 4.dp)
+                        )
+                    }
+                }
+                Spacer(Modifier.height(6.dp))
+                Row(modifier = Modifier.fillMaxWidth()) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            stringResource(R.string.output_speed_label),
+                            color = MaterialTheme.colorScheme.secondary,
+                            fontSize = 13.sp,
+                            modifier = Modifier.padding(start = 4.dp)
+                        )
+                        Text(
+                            speedText,
+                            fontSize = 18.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(start = 4.dp)
+                        )
+                    }
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            stringResource(R.string.avg_ttft_label),
+                            color = MaterialTheme.colorScheme.secondary,
+                            fontSize = 13.sp,
+                            modifier = Modifier.padding(start = 4.dp)
+                        )
+                        Text(
+                            ttftText,
+                            fontSize = 18.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.padding(start = 4.dp)
                         )
                     }
@@ -1031,7 +1087,9 @@ fun RightDrawerContent(
                         stringResource(R.string.remote_management),
                         fontSize = 20.sp,
                         fontWeight = FontWeight.Medium,
-                        modifier = Modifier.padding(start = 4.dp).weight(1f)
+                        modifier = Modifier
+                            .padding(start = 4.dp)
+                            .weight(1f)
                     )
                     val port by RemoteBridge.port
                     Badge(
@@ -1092,6 +1150,9 @@ fun MainScaffold(
     onEditMessage: (ChatMessage, String) -> Unit,
     onSwitchBranch: (Long, Int) -> Unit,
     onSend: (String) -> Unit,
+    modelsData: ModelsStoreData,
+    onSelectModel: (providerId: String, modelId: String) -> Unit,
+    onSelectReasoningTier: (providerId: String, modelId: String, tier: String?) -> Unit,
     inputFocusRequester: FocusRequester,
     lazyListState: LazyListState,
     vibrator: Vibrator,
@@ -1145,83 +1206,263 @@ fun MainScaffold(
                 .fillMaxWidth()
                 .padding(8.dp, 0.dp, 8.dp, 8.dp)
                 .imePadding()
+                .shadow(elevation = 1.dp, shape = RoundedCornerShape(24.dp))
+                .clip(RoundedCornerShape(24.dp))
+                .background(MaterialTheme.colorScheme.surfaceContainerHighest)
         ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .shadow(elevation = 1.dp, shape = RoundedCornerShape(24.dp))
-                    .clip(RoundedCornerShape(24.dp))
-                    .background(MaterialTheme.colorScheme.surfaceContainerHighest)
-            ) {
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    AnimatedVisibility(
-                        visible = isEditing,
-                        enter = fadeIn() + expandVertically(),
-                        exit = fadeOut() + shrinkVertically()
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .background(MaterialTheme.colorScheme.surfaceContainerLow)
-                                .padding(
-                                    start = 16.dp, end = 10.dp, top = 8.dp, bottom = 4.dp
-                                ), verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                stringResource(R.string.edit_input),
-                                style = MaterialTheme.typography.labelMedium
-                            )
-                            Spacer(Modifier.weight(1f))
-                            Icon(
-                                Icons.Default.Close,
-                                stringResource(R.string.cancel),
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier
-                                    .size(24.dp)
-                                    .clip(CircleShape)
-                                    .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                                    .clickable {
-                                        clickVibrate(vibrator)
-                                        onCancelEdit()
-                                    }
-                                    .padding(4.dp))
-                        }
-                    }
+            Column(modifier = Modifier.fillMaxWidth()) {
+                AnimatedVisibility(
+                    visible = isEditing,
+                    enter = fadeIn() + expandVertically(),
+                    exit = fadeOut() + shrinkVertically()
+                ) {
                     Row(
                         modifier = Modifier
+                            .background(MaterialTheme.colorScheme.surfaceContainerLow)
+                            .padding(
+                                start = 16.dp, end = 10.dp, top = 8.dp, bottom = 4.dp
+                            ), verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            stringResource(R.string.edit_input),
+                            style = MaterialTheme.typography.labelMedium
+                        )
+                        Spacer(Modifier.weight(1f))
+                        Icon(
+                            Icons.Default.Close,
+                            stringResource(R.string.cancel),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier
+                                .size(24.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                                .clickable {
+                                    clickVibrate(vibrator)
+                                    onCancelEdit()
+                                }
+                                .padding(4.dp))
+                    }
+                }
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(start = 14.dp, end = 8.dp, top = 8.dp)
+                ) {
+                    BasicTextField(
+                        value = inputMsg,
+                        onValueChange = onInputMsgChange,
+                        modifier = Modifier
+                            .heightIn(min = 36.dp)
                             .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 6.dp),
+                            .focusRequester(inputFocusRequester),
+                        textStyle = LocalTextStyle.current.copy(
+                            color = MaterialTheme.colorScheme.onSurface, fontSize = 15.sp
+                        ),
+                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                        maxLines = 5,
+                        decorationBox = { innerTextField ->
+                            Box(
+                                modifier = Modifier.padding(vertical = 6.dp),
+                                contentAlignment = Alignment.CenterStart
+                            ) {
+                                if (inputMsg.text.isEmpty()) {
+                                    Text(
+                                        text = stringResource(R.string.input_command_hint),
+                                        style = LocalTextStyle.current.copy(
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            fontSize = 15.sp
+                                        )
+                                    )
+                                }
+                                innerTextField()
+                            }
+                        })
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        BasicTextField(
-                            value = inputMsg,
-                            onValueChange = onInputMsgChange,
-                            modifier = Modifier
-                                .weight(1f)
-                                .heightIn(min = 36.dp)
-                                .focusRequester(inputFocusRequester),
-                            textStyle = LocalTextStyle.current.copy(
-                                color = MaterialTheme.colorScheme.onSurface, fontSize = 15.sp
-                            ),
-                            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                            maxLines = 5,
-                            decorationBox = { innerTextField ->
-                                Box(
-                                    modifier = Modifier.padding(vertical = 6.dp),
-                                    contentAlignment = Alignment.CenterStart
+                        val activeProvider = modelsData.activeProvider
+                        val activeModel = modelsData.activeModel
+                        val modelDisplayName = activeModel?.name?.takeIf { it.isNotBlank() }
+                            ?: stringResource(R.string.not_configured)
+                        val tierDisplay = if (activeModel?.reasoningEnabled == true) {
+                            activeModel.selectedTier?.takeIf {
+                                it.isNotBlank() && it != REASONING_DEFAULT_KEY
+                            } ?: stringResource(R.string.reasoning_tier_default)
+                        } else null
+
+                        var checked by remember { mutableStateOf(false) }
+                        var showModelPickerDialog by remember { mutableStateOf(false) }
+                        var showReasoningPickerDialog by remember { mutableStateOf(false) }
+
+                        if (showModelPickerDialog) {
+                            ModelSelectorDialog(
+                                modelsData = modelsData,
+                                vibrator = vibrator,
+                                onDismiss = { showModelPickerDialog = false },
+                                onSelectModel = { providerId, modelId ->
+                                    showModelPickerDialog = false
+                                    onSelectModel(providerId, modelId)
+                                }
+                            )
+                        }
+
+                        if (showReasoningPickerDialog && activeProvider != null && activeModel != null && activeModel.reasoningEnabled) {
+                            ReasoningTierSelectorDialog(
+                                model = activeModel,
+                                vibrator = vibrator,
+                                onDismiss = { showReasoningPickerDialog = false },
+                                onSelectTier = { tier ->
+                                    showReasoningPickerDialog = false
+                                    onSelectReasoningTier(activeProvider.id, activeModel.id, tier)
+                                }
+                            )
+                        }
+
+                        Box {
+                            SplitButtonLayout(leadingButton = {
+                                SplitButtonDefaults.LeadingButton(
+                                    onClick = {
+                                        clickVibrate(vibrator)
+                                        checked = !checked
+                                    },
+                                    modifier = Modifier
+                                        .height(36.dp)
+                                        .widthIn(72.dp, 210.dp),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = MaterialTheme.colorScheme.secondary.copy(
+                                            alpha = 0.8f
+                                        )
+                                    ),
+                                    contentPadding = PaddingValues(start = 10.dp, end = 6.dp)
                                 ) {
-                                    if (inputMsg.text.isEmpty()) {
+                                    Text(
+                                        text = modelDisplayName,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false)
+                                    )
+                                    if (tierDisplay != null) {
+                                        Spacer(Modifier.size(4.dp))
                                         Text(
-                                            text = stringResource(R.string.input_command_hint),
-                                            style = LocalTextStyle.current.copy(
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                fontSize = 15.sp
-                                            )
+                                            text = tierDisplay,
+                                            maxLines = 1,
+                                            color = Color(0xffd7d7d7)
                                         )
                                     }
-                                    innerTextField()
+                                }
+                            }, trailingButton = {
+                                SplitButtonDefaults.TrailingButton(
+                                    checked = checked,
+                                    onCheckedChange = {
+                                        checked = it
+                                        clickVibrate(vibrator)
+                                    },
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = MaterialTheme.colorScheme.secondary.copy(
+                                            alpha = 0.8f
+                                        )
+                                    ),
+                                    modifier = Modifier
+                                        .height(36.dp)
+                                        .width(36.dp),
+                                    contentPadding = PaddingValues()
+                                ) {
+                                    val rotation: Float by animateFloatAsState(
+                                        targetValue = if (checked) 180f else 0f
+                                    )
+                                    Icon(
+                                        Icons.Filled.KeyboardArrowDown,
+                                        modifier = Modifier
+                                            .size(SplitButtonDefaults.TrailingIconSize)
+                                            .graphicsLayer {
+                                                this.rotationZ = rotation
+                                            },
+                                        contentDescription = null
+                                    )
                                 }
                             })
-                        Spacer(Modifier.width(8.dp))
+
+                            DropdownMenu(
+                                expanded = checked,
+                                onDismissRequest = { checked = false },
+                                modifier = Modifier.widthIn(min = 240.dp, max = 320.dp)
+                            ) {
+                                DropdownMenuItem(
+                                    text = {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                text = stringResource(R.string.model_label),
+                                                style = MaterialTheme.typography.bodyLarge
+                                            )
+                                            Spacer(Modifier.width(24.dp))
+                                            Spacer(Modifier.weight(1f))
+                                            Text(
+                                                text = modelDisplayName,
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.widthIn(max = 160.dp)
+                                            )
+                                            Spacer(Modifier.width(4.dp))
+                                            Icon(
+                                                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    },
+                                    onClick = {
+                                        clickVibrate(vibrator)
+                                        checked = false
+                                        showModelPickerDialog = true
+                                    }
+                                )
+                                if (activeModel?.reasoningEnabled == true && tierDisplay != null) {
+                                    DropdownMenuItem(
+                                        text = {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Text(
+                                                    text = stringResource(R.string.reasoning_level),
+                                                    style = MaterialTheme.typography.bodyLarge
+                                                )
+                                                Spacer(Modifier.width(24.dp))
+                                                Spacer(Modifier.weight(1f))
+                                                Text(
+                                                    text = tierDisplay,
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                Spacer(Modifier.width(4.dp))
+                                                Icon(
+                                                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                                    contentDescription = null,
+                                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                            }
+                                        },
+                                        onClick = {
+                                            clickVibrate(vibrator)
+                                            checked = false
+                                            showReasoningPickerDialog = true
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                        Spacer(Modifier.size(8.dp))
                         val actionDesc = when (runningState) {
                             RunningState.STOP -> stringResource(R.string.send)
                             RunningState.RUNNING -> stringResource(R.string.stop)

@@ -6,7 +6,6 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Vibrator
 import android.os.VibratorManager
-import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.ReportDrawn
 import androidx.activity.compose.setContent
@@ -31,10 +30,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.ArrowDropDown
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
@@ -43,16 +38,13 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TextField
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -66,27 +58,58 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.google.gson.JsonParser
 import com.xjyzs.operator.ui.theme.OperatorTheme
 import com.xjyzs.operator.utils.AppInfo
 import com.xjyzs.operator.utils.clickVibrate
+import com.xjyzs.operator.utils.data.ModelConfigRepository
 import com.xjyzs.operator.utils.data.SharedState
 import com.xjyzs.operator.utils.getInstalledApps
-import com.xjyzs.operator.utils.sharedOkHttpClient
 import com.xjyzs.operator.utils.ui.AppSelectorDialog
 import com.xjyzs.operator.utils.ui.CardEntry
+import com.xjyzs.operator.ui.ProviderEditScreen
+import com.xjyzs.operator.ui.ProviderListScreen
 import com.xjyzs.operator.utils.ui.SmallTitle
 import com.xjyzs.operator.utils.ui.SwitchRow
 import com.xjyzs.operator.utils.ui.setVirtualDisplayEnabled
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import okhttp3.Request
-import okhttp3.Response
+import android.os.Parcelable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.lifecycle.viewmodel.navigation3.rememberViewModelStoreNavEntryDecorator
+import androidx.navigation3.runtime.NavEntryDecorator
+import androidx.navigation3.runtime.NavKey
+import androidx.navigation3.runtime.entryProvider
+import androidx.navigation3.runtime.rememberDecoratedNavEntries
+import androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator
+import androidx.navigation3.scene.SceneInfo
+import androidx.navigation3.scene.SinglePaneSceneStrategy
+import androidx.navigation3.scene.rememberSceneState
+import androidx.navigation3.ui.NavDisplay
+import androidx.navigationevent.compose.NavigationBackHandler
+import androidx.navigationevent.compose.NavigationEventState
+import androidx.navigationevent.compose.rememberNavigationEventState
+import com.xjyzs.filetransfer.ui.animation.predictiveback.ScalePredictiveBackAnimation
+import com.xjyzs.filetransfer.ui.navigation.rememberNavigator
+import com.xjyzs.filetransfer.ui.viewmodel.PredictiveBackExitDirection
+import kotlinx.coroutines.launch
+import kotlinx.parcelize.Parcelize
+
+private sealed interface ConfigScreen : NavKey, Parcelable {
+    @Parcelize
+    data object Main : ConfigScreen
+
+    @Parcelize
+    data object ProviderList : ConfigScreen
+
+    @Parcelize
+    data class ProviderEdit(val providerId: String? = null) : ConfigScreen
+}
 
 class ConfigActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        SharedState.init(this)
         enableEdgeToEdge()
         setContent {
             OperatorTheme {
@@ -100,28 +123,6 @@ class ConfigActivity : ComponentActivity() {
 fun ConfigUI() {
     ReportDrawn()
     val context = LocalContext.current
-    val lifecycleOwner = LocalLifecycleOwner.current
-    val scrollState = rememberScrollState()
-    var apiUrl by remember { mutableStateOf("") }
-    var apiKey by remember { mutableStateOf("") }
-    var model by remember { mutableStateOf("") }
-    var isLoading by remember { mutableStateOf(false) }
-    var modelsExpanded by remember { mutableStateOf(false) }
-    var showAppSelector by remember { mutableStateOf(false) }
-    var installedApps by remember { mutableStateOf<List<AppInfo>>(emptyList()) }
-    var isLoadingApps by remember { mutableStateOf(false) }
-    val models = remember { mutableStateListOf<String>() }
-    val apiPref = context.getSharedPreferences("api", Context.MODE_PRIVATE)
-    val usesVirtualDisplay by SharedState.usesVirtualDisplay.collectAsStateWithLifecycle()
-    val scope = rememberCoroutineScope()
-
-    var overlayPermission by remember {
-        mutableStateOf(
-            android.provider.Settings.canDrawOverlays(
-                context
-            )
-        )
-    }
 
     val vibrator = remember {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -132,7 +133,112 @@ fun ConfigUI() {
         }
     }
 
-    // 检查悬浮窗权限状态
+    val navigator = rememberNavigator(ConfigScreen.Main)
+    val predictiveBackHandler = remember {
+        ScalePredictiveBackAnimation(PredictiveBackExitDirection.FOLLOW_GESTURE)
+    }
+
+    var gestureState: NavigationEventState<SceneInfo<NavKey>>? = null
+    val scope = rememberCoroutineScope()
+
+    val onBack: (() -> Unit) -> Unit = { callback ->
+        scope.launch {
+            predictiveBackHandler.onBackPressed(
+                transitionState = gestureState?.transitionState,
+                currentPageKey = navigator.current()
+            )
+            callback()
+            navigator.pop()
+        }
+    }
+
+    val entries =
+        rememberDecoratedNavEntries(
+            backStack = navigator.backStack, entryDecorators = listOf(
+                rememberSaveableStateHolderNavEntryDecorator(),
+                rememberViewModelStoreNavEntryDecorator(),
+                NavEntryDecorator(
+                    onPop = { key -> predictiveBackHandler.onPagePop(key, scope) }) { content ->
+                    with(predictiveBackHandler) {
+                        Box(
+                            Modifier.fillMaxSize().predictiveBackAnimationDecorator(
+                                    gestureState?.transitionState,
+                                    content.contentKey,
+                                    navigator.current()
+                                )
+                        ) {
+                            content.Content()
+                        }
+                    }
+                }), entryProvider = entryProvider {
+                entry<ConfigScreen.Main> {
+                    ConfigMainScreen(
+                        vibrator = vibrator,
+                        onOpenProviderList = { navigator.push(ConfigScreen.ProviderList) })
+                }
+                entry<ConfigScreen.ProviderList> {
+                    ProviderListScreen(
+                        vibrator = vibrator,
+                        onBack = { onBack {} },
+                        onAddProvider = { navigator.push(ConfigScreen.ProviderEdit(null)) },
+                        onEditProvider = { id -> navigator.push(ConfigScreen.ProviderEdit(id)) })
+                }
+                entry<ConfigScreen.ProviderEdit> { screen ->
+                    ProviderEditScreen(
+                        providerId = screen.providerId, vibrator = vibrator, onBack = { onBack {} })
+                }
+            })
+
+    val sceneState = rememberSceneState(
+        entries = entries,
+        sceneStrategies = listOf(SinglePaneSceneStrategy()),
+        sceneDecoratorStrategies = emptyList(),
+        sharedTransitionScope = null,
+        onBack = { onBack {} })
+
+    gestureState = rememberNavigationEventState(
+        currentInfo = SceneInfo(sceneState.currentScene),
+        backInfo = sceneState.previousScenes.map { SceneInfo(it) })
+
+    NavigationBackHandler(
+        state = gestureState,
+        isBackEnabled = navigator.backStack.size > 1,
+        onBackCompleted = { cb -> onBack(cb) },
+        onBackCancelled = { cb -> cb() })
+
+    NavDisplay(
+        sceneState = sceneState,
+        navigationEventState = gestureState,
+        sizeTransform = null,
+        predictivePopTransitionSpec = { swipeEdge ->
+            with(predictiveBackHandler) { onPredictivePopTransitionSpec(swipeEdge) }
+        },
+        popTransitionSpec = {
+            with(predictiveBackHandler) { onPopTransitionSpec() }
+        },
+        transitionSpec = {
+            with(predictiveBackHandler) { onTransitionSpec() }
+        })
+}
+
+@Composable
+private fun ConfigMainScreen(
+    vibrator: Vibrator, onOpenProviderList: () -> Unit
+) {
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val scrollState = rememberScrollState()
+    var showAppSelector by remember { mutableStateOf(false) }
+    var installedApps by remember { mutableStateOf<List<AppInfo>>(emptyList()) }
+    var isLoadingApps by remember { mutableStateOf(false) }
+    val apiPref = remember { context.getSharedPreferences("api", Context.MODE_PRIVATE) }
+    val usesVirtualDisplay by SharedState.usesVirtualDisplay.collectAsStateWithLifecycle()
+    val modelsData by ModelConfigRepository.data.collectAsStateWithLifecycle()
+
+    var overlayPermission by remember {
+        mutableStateOf(android.provider.Settings.canDrawOverlays(context))
+    }
+
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
@@ -144,43 +250,7 @@ fun ConfigUI() {
             lifecycleOwner.lifecycle.removeObserver(observer)
         }
     }
-    LaunchedEffect(Unit) {
-        apiUrl = apiPref.getString("apiUrl", "")!!
-        apiKey = apiPref.getString("apiKey", "")!!
-        model = apiPref.getString("model", "")!!
-    }
-    fun getModels() {
-        isLoading = true
-        val url = if (apiUrl.endsWith("chat/completions")) {
-            apiUrl.dropLast(16) + "models"
-        } else if (apiUrl.endsWith("chat/completions/")) {
-            apiUrl.dropLast(17) + "models"
-        } else if (apiUrl.endsWith("/")) {
-            "${apiUrl}models"
-        } else {
-            "$apiUrl/models"
-        }
-        scope.launch(Dispatchers.IO) {
-            try {
-                val request =
-                    Request.Builder().url(url).addHeader("Authorization", "Bearer $apiKey").build()
-                val response: Response = sharedOkHttpClient.newCall(request).execute()
-                if (response.isSuccessful) {
-                    val json = JsonParser.parseString(response.body.string()).asJsonObject
-                    val data = json.getAsJsonArray("data")
-                    for (i in data) {
-                        models.add(i.asJsonObject.get("id").asString)
-                    }
-                }
-            } catch (e: Exception) {
-                withContext(Dispatchers.Main) {
-                    Toast.makeText(context, "Error: ${e.message}", Toast.LENGTH_SHORT).show()
-                }
-            } finally {
-                isLoading = false
-            }
-        }
-    }
+
     Scaffold(
         topBar = {
             LargeFlexibleTopAppBar(
@@ -190,7 +260,9 @@ fun ConfigUI() {
                         onClick = {
                             (context as ComponentActivity).finish()
                         }, colors = IconButtonDefaults.iconButtonColors(
-                            containerColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.1f)
+                            containerColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(
+                                alpha = 0.1f
+                            )
                         )
                     ) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null)
@@ -203,13 +275,8 @@ fun ConfigUI() {
         }, containerColor = MaterialTheme.colorScheme.surfaceContainer
     ) { innerPadding ->
         Column(
-            Modifier
-                .fillMaxSize()
-                .wrapContentSize(Alignment.Center)
-                .padding(innerPadding)
-                .padding(horizontal = 30.dp)
-                .imePadding()
-                .verticalScroll(scrollState)
+            Modifier.fillMaxSize().wrapContentSize(Alignment.Center).padding(innerPadding)
+                .padding(horizontal = 30.dp).imePadding().verticalScroll(scrollState)
         ) {
             SmallTitle(stringResource(R.string.general_section))
             var overlayEnabled by remember {
@@ -237,8 +304,7 @@ fun ConfigUI() {
                 Column {
                     Spacer(Modifier.size(8.dp))
                     Column(
-                        Modifier
-                            .clip(RoundedCornerShape(10.dp))
+                        Modifier.clip(RoundedCornerShape(10.dp))
                             .background(MaterialTheme.colorScheme.surfaceContainerLowest)
                             .padding(horizontal = 20.dp, vertical = 8.dp)
                     ) {
@@ -278,9 +344,7 @@ fun ConfigUI() {
                 Column {
                     Spacer(Modifier.size(8.dp))
                     Column(
-                        Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
                             .background(MaterialTheme.colorScheme.surfaceContainerLowest)
                             .padding(horizontal = 20.dp, vertical = 8.dp)
                     ) {
@@ -315,9 +379,7 @@ fun ConfigUI() {
                 Column {
                     Spacer(Modifier.size(8.dp))
                     Column(
-                        Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
                             .background(MaterialTheme.colorScheme.surfaceContainerLowest)
                             .padding(horizontal = 20.dp, vertical = 8.dp)
                     ) {
@@ -355,73 +417,16 @@ fun ConfigUI() {
                 )
             }
             SmallTitle("AI API")
-            TextField(
-                label = { Text(stringResource(R.string.api_base_url_label)) },
-                value = apiUrl,
-                onValueChange = {
-                    apiUrl = it
-                    SharedState.updateApiUrl(apiUrl)
-                    apiPref.edit {
-                        putString("apiUrl", apiUrl)
-                    }
-                },
-                placeholder = { Text(stringResource(R.string.api_base_url_placeholder)) },
-                modifier = Modifier.fillMaxWidth()
-            )
-            TextField(
-                label = { Text(stringResource(R.string.api_key_label)) },
-                value = apiKey,
-                onValueChange = {
-                    apiKey = it
-                    SharedState.apiKey = apiKey
-                    apiPref.edit {
-                        putString("apiKey", apiKey)
-                    }
-                },
-                modifier = Modifier.fillMaxWidth()
-            )
-            TextField(
-                label = { Text(stringResource(R.string.model_name_label)) },
-                value = model,
-                onValueChange = {
-                    model = it
-                    SharedState.model = model
-                    apiPref.edit {
-                        putString("model", model)
-                    }
-                },
-                modifier = Modifier.fillMaxWidth(),
-                trailingIcon = {
-                    if (!isLoading) {
-                        IconButton(onClick = {
-                            modelsExpanded = !modelsExpanded
-                            if (models.isEmpty()) {
-                                getModels()
-                            }
-                        }) {
-                            Icon(
-                                imageVector = Icons.Default.ArrowDropDown, contentDescription = ""
-                            )
-                        }
-                    } else {
-                        CircularProgressIndicator(Modifier.size(24.dp))
-                    }
-                })
-            DropdownMenu(
-                expanded = modelsExpanded, onDismissRequest = { modelsExpanded = false }) {
-                for (i in models) {
-                    if (model.lowercase() in i.lowercase()) {
-                        DropdownMenuItem(text = { Text(i) }, onClick = {
-                            model = i
-                            modelsExpanded = false
-                            SharedState.model = model
-                            apiPref.edit {
-                                putString("model", model)
-                            }
-                        })
-                    }
-                }
+            val activeModelName = modelsData.activeModel?.name?.takeIf { it.isNotBlank() }
+                ?: SharedState.model.takeIf { it.isNotBlank() }
+                ?: stringResource(R.string.not_configured)
+            CardEntry(
+                text = stringResource(R.string.model_provider), desc = activeModelName
+            ) {
+                clickVibrate(vibrator)
+                onOpenProviderList()
             }
+            Spacer(Modifier.size(16.dp))
         }
     }
 }

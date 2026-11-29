@@ -26,6 +26,15 @@
 -keepclassmembers class com.xjyzs.operator.utils.data.ToolCall {
     <fields>;
 }
+-keepclassmembers class com.xjyzs.operator.utils.data.ModelsStoreData {
+    <fields>;
+}
+-keepclassmembers class com.xjyzs.operator.utils.data.ProviderConfig {
+    <fields>;
+}
+-keepclassmembers class com.xjyzs.operator.utils.data.ModelConfig {
+    <fields>;
+}
 
 # Ktor
 -dontwarn org.slf4j.**

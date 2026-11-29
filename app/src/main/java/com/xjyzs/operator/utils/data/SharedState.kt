@@ -11,7 +11,6 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.content.edit
-import com.google.gson.JsonObject
 import com.xjyzs.operator.utils.execute.BitmapEditor
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -25,23 +24,11 @@ interface OverlayController {
 object SharedState {
     var ime = ""
 
-    // Tokens
-    val _completionTokens = MutableStateFlow(0L)
-    val completionTokens = _completionTokens.asStateFlow()
-
-    val _promptTokens = MutableStateFlow(0L)
-    val promptTokens = _promptTokens.asStateFlow()
-
-    val _cachedTokens = MutableStateFlow(0L)
-    val cachedTokens = _cachedTokens.asStateFlow()
-
-    val _imageTokens = MutableStateFlow(0L)
-    val imageTokens = _imageTokens.asStateFlow()
-
     // 用户设置
     var apiUrl by mutableStateOf("")
     var apiKey by mutableStateOf("")
     var model by mutableStateOf("")
+    var reasoningEffort by mutableStateOf<String?>(null)
     val _usesVirtualDisplay = MutableStateFlow(true)
     val usesVirtualDisplay = _usesVirtualDisplay.asStateFlow()
 
@@ -59,22 +46,12 @@ object SharedState {
         if (::apiPref.isInitialized) return
         appContext = context.applicationContext
         apiPref = appContext.getSharedPreferences("api", Context.MODE_PRIVATE)
-        updateApiUrl(apiPref.getString("apiUrl", "")!!)
-        apiKey = apiPref.getString("apiKey", "")!!
-        model = apiPref.getString("model", "")!!
-        _promptTokens.value = apiPref.getLong("promptTokens", 0L)
-        _cachedTokens.value = apiPref.getLong("cachedTokens", 0L)
-        _imageTokens.value = apiPref.getLong("imageTokens", 0L)
-        _completionTokens.value = apiPref.getLong("completionTokens", 0L)
         _usesVirtualDisplay.value = apiPref.getBoolean("usesVirtualDisplay", true)
+        ModelConfigRepository.init(appContext)
     }
 
-    fun updateApiUrl(url: String){
-        apiUrl=url
-        if (!apiUrl.endsWith("chat/completions")) {
-            apiUrl += if (apiUrl.endsWith("/")) "chat/completions"
-            else "/chat/completions"
-        }
+    fun updateApiUrl(url: String) {
+        apiUrl = buildChatCompletionsUrl(url)
     }
 
     suspend fun <T> withOverlayHidden(block: suspend () -> T): T =
@@ -83,45 +60,9 @@ object SharedState {
     suspend fun <T> withTouchThroughEnabled(block: suspend () -> T): T =
         overlay?.withTouchThroughEnabled(block) ?: block()
 
-    fun clearTokens() {
-        _completionTokens.value = 0
-        _promptTokens.value = 0
-        _cachedTokens.value = 0
-        _imageTokens.value = 0
-    }
-
     fun isIgnoreAppLayout(packageName: String): Boolean {
         return appContext.getSharedPreferences("ignored_layout_apps", Context.MODE_PRIVATE)
             .getBoolean(packageName, false)
-    }
-
-    fun recordUsage(json: JsonObject) {
-        try {
-            val usage = json.getAsJsonObject("usage")?.asJsonObject
-            if (usage?.isJsonNull == false) {
-                val completionTokens = usage.getAsJsonPrimitive("completion_tokens")?.asInt
-                val promptTokens = usage.getAsJsonPrimitive("prompt_tokens")?.asInt
-                val promptTokensDetails = usage.getAsJsonObject("prompt_tokens_details")
-                if (completionTokens != null) _completionTokens.value += completionTokens
-
-                if (promptTokens != null) _promptTokens.value += promptTokens
-
-                if (promptTokensDetails != null) {
-                    val cachedTokens =
-                        promptTokensDetails.getAsJsonPrimitive("cached_tokens")?.asInt
-                    val imageTokens = promptTokensDetails.getAsJsonPrimitive("image_tokens")?.asInt
-                    if (cachedTokens != null) _cachedTokens.value += cachedTokens
-                    if (imageTokens != null) _imageTokens.value += imageTokens
-                }
-                apiPref.edit {
-                    putLong("promptTokens", _promptTokens.value)
-                    putLong("cachedTokens", _cachedTokens.value)
-                    putLong("imageTokens", _imageTokens.value)
-                    putLong("completionTokens", _completionTokens.value)
-                }
-            }
-        } catch (_: Exception) {
-        }
     }
 }
 

@@ -4,6 +4,7 @@ plugins {
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.ksp)
     alias(libs.plugins.baselineprofile)
+    id("kotlin-parcelize")
 }
 
 android {
@@ -64,6 +65,7 @@ android {
                 dimension = "abi"
                 ndk { abiFilters.add("arm64-v8a") }
                 minSdk = 35
+                isDefault=true
                 this.signingConfig = signingConfig
             }
             create("arm64Minsdk29") {
@@ -132,6 +134,11 @@ baselineProfile {
     }
 }
 
+configurations.all {
+    exclude(group = "androidx.navigationevent", module = "navigationevent-compose")
+    exclude(group = "androidx.navigation", module = "navigationevent-compose")
+}
+
 dependencies {
     implementation(libs.androidx.compose.runtime.annotation)
     implementation(libs.androidx.profileinstaller)
@@ -171,4 +178,9 @@ dependencies {
     implementation(libs.androidx.room.runtime)
     implementation(libs.androidx.room.ktx)
     ksp(libs.androidx.room.compiler)
+    implementation(libs.androidx.datastore)
+
+    implementation(libs.miuix.navigation)
+    implementation(libs.androidx.navigationevent)
+    implementation(libs.androidx.lifecycle.viewmodel.navigation3)
 }

@@ -71,6 +71,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.xjyzs.operator.ui.theme.OperatorTheme
+import com.xjyzs.operator.utils.data.SharedState
 import com.xjyzs.operator.utils.execute.ShellExecutor
 import com.xjyzs.operator.utils.execute.ShellType
 import kotlinx.coroutines.Dispatchers
@@ -319,7 +320,7 @@ fun WelcomeUI() {
                 Spacer(Modifier.height(16.dp))
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                     Button({
-                        if (apiPref.getString("apiUrl", "")!!.isEmpty()) {
+                        if (SharedState.apiUrl.isBlank() && apiPref.getString("apiUrl", "").isNullOrEmpty()) {
                             context.startActivity(Intent(context, MainActivity::class.java))
                             context.startActivity(Intent(context, ConfigActivity::class.java))
                         } else {
