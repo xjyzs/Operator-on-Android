@@ -38,6 +38,7 @@ object AgentTools {
         fn("type", "清空当前输入框并输入文字", mapOf("text" to str)),
         fn("enter", "按执行键(即回车/搜索/发送等)"),
         fn("launch", "启动应用", mapOf("app" to str)),
+        fn("open_url","用系统浏览器打开URL", mapOf("url" to str)),
         fn("back", "返回", mapOf("intent" to str)),
         fn("wait", "等待", mapOf("seconds" to num, "intent" to str)),
         fn("long_press", "长按", mapOf("x" to num, "y" to num, "seconds" to num, "intent" to str)),

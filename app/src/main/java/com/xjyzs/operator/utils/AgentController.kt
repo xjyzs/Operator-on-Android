@@ -36,6 +36,7 @@ import com.xjyzs.operator.utils.execute.getCurrentPkg
 import com.xjyzs.operator.utils.execute.getDefaultLauncherPackage
 import com.xjyzs.operator.utils.execute.lastMarker
 import com.xjyzs.operator.utils.execute.longPress
+import com.xjyzs.operator.utils.execute.openUrl
 import com.xjyzs.operator.utils.execute.screenshot
 import com.xjyzs.operator.utils.execute.swipe
 import com.xjyzs.operator.utils.execute.swipeUntil
@@ -618,6 +619,7 @@ scroll↓表示下方还有内容,↑表示上方还有内容,←→同理(要�
             "type" -> type(a["text"].asString, displayId)
             "enter" -> enter(displayId)
             "launch" -> com.xjyzs.operator.utils.execute.launch(a["app"].asString, displayId)
+            "open_url"-> openUrl(a["url"].asString, displayId)
             "back" -> back(displayId)
             "wait" -> wait(a["seconds"].asFloat)
             "long_press" -> longPress(ctx, a["x"].asFloat, a["y"].asFloat,a["seconds"].asFloat, displayId)

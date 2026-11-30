@@ -223,6 +223,21 @@ suspend fun launch(app: String, displayId: Int? = null) {
     updatePriorityMapping(packageName, app)
 }
 
+suspend fun openUrl(url: String, displayId: Int? = null) {
+    lastMarker = null
+    val formattedUrl = if (!url.startsWith("http://") && !url.startsWith("https://")) {
+        "http://$url"
+    } else url
+
+    val escapedUrl = formattedUrl.replace("&", "\\&")
+
+    val cmd =
+        "am start " + if (displayId != null) "--display $displayId" else "" + "-a android.intent.action.VIEW -c android.intent.category.BROWSABLE -f 0x10000000 " + // FLAG_ACTIVITY_NEW_TASK
+                "-d '$escapedUrl'"
+
+    ShellExecutor.getInstance().execute(cmd)
+}
+
 suspend fun back(displayId: Int? = null) {
     lastMarker = null
     val command = if (displayId != null) "input -d $displayId keyevent 4" else "input keyevent 4"
