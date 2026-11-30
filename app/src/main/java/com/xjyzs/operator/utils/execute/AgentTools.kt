@@ -40,7 +40,7 @@ object AgentTools {
         fn("launch", "启动应用", mapOf("app" to str)),
         fn("back", "返回", mapOf("intent" to str)),
         fn("wait", "等待", mapOf("seconds" to num, "intent" to str)),
-        fn("long_press", "长按", mapOf("x" to num, "y" to num, "intent" to str)),
+        fn("long_press", "长按", mapOf("x" to num, "y" to num, "seconds" to num, "intent" to str)),
         fn("double_tap", "双击", mapOf("x" to num, "y" to num, "intent" to str)),
         fn("take_over", "遇到登录、验证码、支付等需要用户接管时调用", mapOf("reason" to str)),
         fn("finish", "任务完成时调用", mapOf("message" to str)),

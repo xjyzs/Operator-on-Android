@@ -932,11 +932,12 @@ fun RightDrawerContent(
             } else {
                 "0%"
             }
-            val speedText = if (sessionTokens.generationDurationNs > 0L && sessionTokens.completionTokens > 0L) {
-                String.format(Locale.US, "%.1f tok/s", sessionTokens.outputSpeedTokPerSec)
-            } else {
-                "0 tok/s"
-            }
+            val speedText =
+                if (sessionTokens.generationDurationNs > 0L && sessionTokens.completionTokens > 0L) {
+                    String.format(Locale.US, "%.1f tok/s", sessionTokens.outputSpeedTokPerSec)
+                } else {
+                    "0 tok/s"
+                }
             val ttftText = if (sessionTokens.ttftCount > 0L) {
                 val ms = sessionTokens.avgTtftMs
                 if (ms < 1000.0) String.format(Locale.US, "%.0f ms", ms)
@@ -1298,8 +1299,7 @@ fun MainScaffold(
                                 onSelectModel = { providerId, modelId ->
                                     showModelPickerDialog = false
                                     onSelectModel(providerId, modelId)
-                                }
-                            )
+                                })
                         }
 
                         if (showReasoningPickerDialog && activeProvider != null && activeModel != null && activeModel.reasoningEnabled) {
@@ -1310,8 +1310,7 @@ fun MainScaffold(
                                 onSelectTier = { tier ->
                                     showReasoningPickerDialog = false
                                     onSelectReasoningTier(activeProvider.id, activeModel.id, tier)
-                                }
-                            )
+                                })
                         }
 
                         Box {
@@ -1323,7 +1322,7 @@ fun MainScaffold(
                                     },
                                     modifier = Modifier
                                         .height(36.dp)
-                                        .widthIn(72.dp, 210.dp),
+                                        .widthIn(72.dp, 144.dp),
                                     colors = ButtonDefaults.buttonColors(
                                         containerColor = MaterialTheme.colorScheme.secondary.copy(
                                             alpha = 0.8f
@@ -1332,10 +1331,10 @@ fun MainScaffold(
                                     contentPadding = PaddingValues(start = 10.dp, end = 6.dp)
                                 ) {
                                     Text(
-                                        text = modelDisplayName,
+                                        text = modelDisplayName.substringAfterLast('/'),
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f, fill = false)
+                                        modifier = Modifier.weight(1f,fill = false)
                                     )
                                     if (tierDisplay != null) {
                                         Spacer(Modifier.size(4.dp))
@@ -1383,25 +1382,56 @@ fun MainScaffold(
                                 onDismissRequest = { checked = false },
                                 modifier = Modifier.widthIn(min = 240.dp, max = 320.dp)
                             ) {
-                                DropdownMenuItem(
-                                    text = {
+                                DropdownMenuItem(text = {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = stringResource(R.string.model_label),
+                                            style = MaterialTheme.typography.bodyLarge
+                                        )
+                                        Spacer(Modifier.width(24.dp))
+                                        Spacer(Modifier.weight(1f))
+                                        Text(
+                                            text = modelDisplayName,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.widthIn(max = 160.dp)
+                                        )
+                                        Spacer(Modifier.width(4.dp))
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }, onClick = {
+                                    clickVibrate(vibrator)
+                                    checked = false
+                                    showModelPickerDialog = true
+                                })
+                                if (activeModel?.reasoningEnabled == true && tierDisplay != null) {
+                                    DropdownMenuItem(text = {
                                         Row(
                                             modifier = Modifier.fillMaxWidth(),
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
                                             Text(
-                                                text = stringResource(R.string.model_label),
+                                                text = stringResource(R.string.reasoning_level),
                                                 style = MaterialTheme.typography.bodyLarge
                                             )
                                             Spacer(Modifier.width(24.dp))
                                             Spacer(Modifier.weight(1f))
                                             Text(
-                                                text = modelDisplayName,
+                                                text = tierDisplay,
                                                 style = MaterialTheme.typography.bodyMedium,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                                 maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                                modifier = Modifier.widthIn(max = 160.dp)
+                                                overflow = TextOverflow.Ellipsis
                                             )
                                             Spacer(Modifier.width(4.dp))
                                             Icon(
@@ -1411,48 +1441,11 @@ fun MainScaffold(
                                                 modifier = Modifier.size(18.dp)
                                             )
                                         }
-                                    },
-                                    onClick = {
+                                    }, onClick = {
                                         clickVibrate(vibrator)
                                         checked = false
-                                        showModelPickerDialog = true
-                                    }
-                                )
-                                if (activeModel?.reasoningEnabled == true && tierDisplay != null) {
-                                    DropdownMenuItem(
-                                        text = {
-                                            Row(
-                                                modifier = Modifier.fillMaxWidth(),
-                                                verticalAlignment = Alignment.CenterVertically
-                                            ) {
-                                                Text(
-                                                    text = stringResource(R.string.reasoning_level),
-                                                    style = MaterialTheme.typography.bodyLarge
-                                                )
-                                                Spacer(Modifier.width(24.dp))
-                                                Spacer(Modifier.weight(1f))
-                                                Text(
-                                                    text = tierDisplay,
-                                                    style = MaterialTheme.typography.bodyMedium,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
-                                                Spacer(Modifier.width(4.dp))
-                                                Icon(
-                                                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                                                    contentDescription = null,
-                                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                    modifier = Modifier.size(18.dp)
-                                                )
-                                            }
-                                        },
-                                        onClick = {
-                                            clickVibrate(vibrator)
-                                            checked = false
-                                            showReasoningPickerDialog = true
-                                        }
-                                    )
+                                        showReasoningPickerDialog = true
+                                    })
                                 }
                             }
                         }

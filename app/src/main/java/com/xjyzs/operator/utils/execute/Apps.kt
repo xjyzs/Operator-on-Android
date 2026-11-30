@@ -94,6 +94,10 @@ fun updatePriorityMapping(packageName: String, appName: String) {
     registerAppPackage(appName, packageName)
 }
 
+fun pkgExist(packageName: String): Boolean{
+    return packageName in PACKAGES_APP
+}
+
 suspend fun ensureAppsInit(context: Context) {
     if (appsInitialized) return
     appsInitMutex.withLock {

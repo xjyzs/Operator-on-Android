@@ -3,12 +3,14 @@ package com.xjyzs.operator
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.AccessibilityServiceInfo
 import android.annotation.SuppressLint
+import android.app.Notification
 import android.content.BroadcastReceiver
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.PackageManager
 import android.graphics.PixelFormat
 import android.graphics.Rect
 import android.os.Build
@@ -38,6 +40,7 @@ import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import com.xjyzs.operator.ui.FloatingPanel
 import com.xjyzs.operator.ui.applyFloatingPanelPosition
 import com.xjyzs.operator.ui.theme.OperatorTheme
+import com.xjyzs.operator.utils.AgentController
 import com.xjyzs.operator.utils.InputControlUtils
 import com.xjyzs.operator.utils.LayoutResp
 import com.xjyzs.operator.utils.MyLifecycleOwner
@@ -48,6 +51,7 @@ import com.xjyzs.operator.utils.data.DisplayMetricsStore.height
 import com.xjyzs.operator.utils.data.DisplayMetricsStore.width
 import com.xjyzs.operator.utils.data.SharedState
 import com.xjyzs.operator.utils.execute.CPUFreq
+import com.xjyzs.operator.utils.execute.getAppName
 import com.xjyzs.operator.utils.execute.screenshot
 import com.xjyzs.operator.utils.ui.FloatingOverlay
 import kotlinx.coroutines.CoroutineScope
@@ -56,6 +60,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import org.json.JSONObject
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.system.exitProcess
 import android.graphics.Color as AndroidColor
 
@@ -67,12 +72,102 @@ class FloatingWindowService : AccessibilityService() {
         var isRunning = false
             private set
 
+        private const val MAX_COLLECTED_TOASTS = 50
+        private val WS = Regex("\\s+")
+        private val OPEN_BRACKET_WS = Regex("([(\\[{（【])\\s+")
+        private val CLOSE_BRACKET_WS = Regex("\\s+([)\\]}）】])")
+        private val toastLock = Any()
+        private val collectedToasts = ArrayList<String>()
+
+        internal fun cutText(s: String, max: Int, cutLongTxt: Boolean) =
+            if (cutLongTxt && s.length > max) s.take(max) + "…" else s
+
+        internal fun cleanText(s: CharSequence?, max: Int, cutLongTxt: Boolean = true): String {
+            if (s.isNullOrBlank()) return ""
+            var t = s.toString()
+            if (t.length > 100 && "base64," in t) return ""
+            t = t.filter { Character.getType(it) != Character.PRIVATE_USE.toInt() }
+            t = WS.replace(t, " ").trim()
+            t = OPEN_BRACKET_WS.replace(t, "$1")
+            t = CLOSE_BRACKET_WS.replace(t, "$1")
+            return cutText(t, max, cutLongTxt)
+        }
+
+        internal fun extractToastText(
+            texts: List<CharSequence?>?,
+            contentDescription: CharSequence? = null,
+            appNames: Collection<String> = emptyList()
+        ): String {
+            val normalizedNames = appNames
+                .map { WS.replace(it, " ").trim() }
+                .filter { it.isNotEmpty() }
+                .distinct()
+                .sortedByDescending { it.length }
+
+            val items = texts.orEmpty()
+                .mapNotNull { it?.toString() }
+                .map { WS.replace(it, " ").trim() }
+                .filter { it.isNotEmpty() }
+                .toMutableList()
+
+            while (items.size > 1 && normalizedNames.any { items.last().equals(it, ignoreCase = true) }) {
+                items.removeAt(items.lastIndex)
+            }
+
+            val raw = if (items.isNotEmpty()) {
+                items.joinToString(" ")
+            } else {
+                contentDescription?.toString()?.let { WS.replace(it, " ").trim() }.orEmpty()
+            }
+            if (raw.isEmpty() || normalizedNames.isEmpty()) return raw
+
+            for (name in normalizedNames) {
+                if (raw.length > name.length && raw.endsWith(name, ignoreCase = true)) {
+                    val splitIdx = raw.length - name.length
+                    if (raw[splitIdx - 1].isWhitespace()) {
+                        val stripped = raw.substring(0, splitIdx).trimEnd()
+                        if (stripped.isNotEmpty()) return stripped
+                    }
+                }
+            }
+            return raw
+        }
+
+        internal fun recordToast(text: String) {
+            val normalized = WS.replace(text, " ").trim()
+            if (normalized.isEmpty()) return
+            synchronized(toastLock) {
+                if (collectedToasts.lastOrNull() == normalized) return
+                if (collectedToasts.size >= MAX_COLLECTED_TOASTS) {
+                    collectedToasts.removeAt(0)
+                }
+                collectedToasts.add(normalized)
+            }
+        }
+
+        fun consumeToasts(): List<String> = synchronized(toastLock) {
+            if (collectedToasts.isEmpty()) return emptyList()
+            val result = ArrayList(collectedToasts)
+            collectedToasts.clear()
+            result
+        }
+
+        fun clearToasts() {
+            synchronized(toastLock) {
+                collectedToasts.clear()
+            }
+        }
+
         @Volatile
         var instance: FloatingWindowService? = null
-        fun getLayout(displayId: Int? = null, currentAppPackageName: String): LayoutResp {
+        fun getLayout(
+            displayId: Int? = null,
+            currentAppPackageName: String,
+            cutLongTxt: Boolean = true
+        ): LayoutResp {
             if (SharedState.isIgnoreAppLayout(currentAppPackageName)) return LayoutResp("", false)
             val service = instance ?: return LayoutResp("", false)
-            return service.captureLayout(displayId)
+            return service.captureLayout(displayId, cutLongTxt)
         }
 
         fun performAutoInput(text: String, displayId: Int = 0): Boolean {
@@ -125,7 +220,8 @@ class FloatingWindowService : AccessibilityService() {
         NotificationUtils.createChannels(this)
         val waitingText = getString(R.string.waiting_for_command)
         startForeground(
-            NotificationUtils.NOTIFICATION_ID, NotificationUtils.build(this, waitingText, waitingText)
+            NotificationUtils.NOTIFICATION_ID,
+            NotificationUtils.build(this, waitingText, waitingText)
         )
 
         // 唤醒锁
@@ -260,7 +356,12 @@ class FloatingWindowService : AccessibilityService() {
         return null
     }
 
-    private fun performPasteFallback(context: Context, text: String, targetDisplayId: Int): Boolean {
+    private fun performPasteFallback(
+        context: Context,
+        text: String,
+        targetDisplayId: Int
+    ): Boolean {
+        AgentController.setToolResult("已尝试输入,请根据屏幕确认输入成功")
         val clipboard =
             context.getSystemService(CLIPBOARD_SERVICE) as? ClipboardManager ?: return false
 
@@ -338,6 +439,8 @@ class FloatingWindowService : AccessibilityService() {
         isServiceDestroyed = true
         isRunning = false
         instance = null
+        clearToasts()
+        appNameCache.clear()
         WebRemoteServer.stop()
         CPUFreq.destroy()
         serviceScope.cancel()
@@ -384,12 +487,83 @@ class FloatingWindowService : AccessibilityService() {
         }
     }
 
+    private val appNameCache = ConcurrentHashMap<String, Set<String>>()
+
+    private fun resolveAppNames(packageName: String?): Set<String> {
+        val pkg = packageName?.trim().orEmpty()
+        if (pkg.isEmpty()) return emptySet()
+        val cached = appNameCache[pkg]
+        val fromRepo = getAppName(pkg).takeIf { it != pkg }
+        if (cached != null) {
+            return if (fromRepo != null && fromRepo !in cached) cached + fromRepo else cached
+        }
+        val names = LinkedHashSet<String>()
+        if (fromRepo != null) names.add(fromRepo)
+        try {
+            val pm = packageManager
+            val appInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                pm.getApplicationInfo(pkg, PackageManager.ApplicationInfoFlags.of(0L))
+            } else {
+                pm.getApplicationInfo(pkg, 0)
+            }
+            appInfo.loadLabel(pm).toString().trim().takeIf { it.isNotEmpty() }?.let { names.add(it) }
+        } catch (_: Exception) {
+        }
+        try {
+            val pm = packageManager
+            val intent = Intent(Intent.ACTION_MAIN).apply {
+                addCategory(Intent.CATEGORY_LAUNCHER)
+                `package` = pkg
+            }
+            val activities = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                pm.queryIntentActivities(intent, PackageManager.ResolveInfoFlags.of(0L))
+            } else {
+                pm.queryIntentActivities(intent, 0)
+            }
+            for (ri in activities) {
+                ri.loadLabel(pm).toString().trim().takeIf { it.isNotEmpty() }?.let { names.add(it) }
+            }
+        } catch (_: Exception) {
+        }
+        val result = names.toSet()
+        if (result.isNotEmpty()) {
+            appNameCache[pkg] = result
+        }
+        return result
+    }
+
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        if (event == null) return
+        if (event.eventType != AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED) return
+        if (event.parcelableData is Notification) return
+        val cls = event.className?.toString().orEmpty()
+        if (!cls.contains("Toast", ignoreCase = true)) return
+        val eventPkg = event.packageName?.toString()
+        val appNames = LinkedHashSet<String>()
+        appNames.addAll(resolveAppNames(eventPkg))
+        if (eventPkg.isNullOrBlank() || eventPkg == "com.android.systemui") {
+            val root = try {
+                rootInActiveWindow
+            } catch (_: Exception) {
+                null
+            }
+            if (root != null) {
+                try {
+                    appNames.addAll(resolveAppNames(root.packageName?.toString()))
+                } finally {
+                    recycleCompat(root)
+                }
+            }
+        }
+        val text = extractToastText(event.text, event.contentDescription, appNames)
+        if (text.isNotEmpty()) {
+            recordToast(text)
+        }
     }
 
     override fun onInterrupt() {}
 
-    fun captureLayout(displayId: Int? = null): LayoutResp {
+    fun captureLayout(displayId: Int? = null, cutLongTxt: Boolean = true): LayoutResp {
         val rootNode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             val targetId = displayId ?: 0
             val displayWindows = windowsOnAllDisplays.get(targetId) ?: emptyList()
@@ -405,15 +579,18 @@ class FloatingWindowService : AccessibilityService() {
             }.toString(), false
         )
 
-        val tree = buildTree(rootNode, null, 0, BuildCtx(MAX_NODES), isRoot = true)
+        val tree = buildTree(rootNode, null, 0, BuildCtx(MAX_NODES, cutLongTxt), isRoot = true)
             ?: return LayoutResp("", false)
 
         val minPx = (4 * resources.displayMetrics.density).toInt().coerceAtLeast(3)
-        val elements = extractElements(tree, width, height, minPx)
+        val elements = extractElements(tree, width, height, minPx, cutLongTxt)
 
         val sb = StringBuilder()
         for (e in elements) sb.appendLine(render(e, width, height))
-        return LayoutResp(sb.toString().trimEnd(), checkAccessibilityReadable(elements, width, height))
+        return LayoutResp(
+            sb.toString().trimEnd(),
+            checkAccessibilityReadable(elements, width, height)
+        )
     }
 
     private val MAX_DEPTH = 50
@@ -421,14 +598,11 @@ class FloatingWindowService : AccessibilityService() {
     private val MAX_INTERACTIVE = 100
     private val MAX_TEXT = 200
     private val CURRENCY = "¥￥\$€£₩"
-    private val WS = Regex("\\s+")
-    private val OPEN_BRACKET_WS = Regex("([(\\[{（【])\\s+")
-    private val CLOSE_BRACKET_WS = Regex("\\s+([)\\]}）】])")
     private val TOKEN_SPLIT = Regex("[^\\p{L}\\p{N}]+")
     private val OBFUSCATED_ID = Regex("^(?:[a-z]{1,2}|[a-z]?\\d+[a-z]?\\d*)$")
     private val GRID = doubleArrayOf(0.5, 0.25, 0.75, 0.1, 0.9)
 
-    private class BuildCtx(var left: Int)
+    private class BuildCtx(var left: Int, val cutLongTxt: Boolean)
 
     private class UiNode(
         val rect: Rect,
@@ -480,7 +654,7 @@ class FloatingWindowService : AccessibilityService() {
         val u = UiNode(
             rect = rect,
             type = shortType(node.className?.toString().orEmpty()),
-            label = ownLabel(node),
+            label = ownLabel(node, ctx.cutLongTxt),
             idHint = idHint(node),
             clickable = node.isClickable || node.isCheckable,
             editable = editable,
@@ -497,8 +671,8 @@ class FloatingWindowService : AccessibilityService() {
             try {
                 if (!c.isVisibleToUser) {
                     // 不可见子树不输出，但可为无标签的可交互父节点提供文字
-                    if (u.interactive && u.label.isEmpty() && u.hidden.length < 100) {
-                        u.hidden = (u.hidden + " " + harvestLabel(c)).trim()
+                    if (u.interactive && u.label.isEmpty() && (!ctx.cutLongTxt || u.hidden.length < 100)) {
+                        u.hidden = (u.hidden + " " + harvestLabel(c, cutLongTxt = ctx.cutLongTxt)).trim()
                     }
                 } else {
                     buildTree(c, u, depth + 1, ctx)?.let { u.children.add(it) }
@@ -533,21 +707,13 @@ class FloatingWindowService : AccessibilityService() {
         else -> "View"
     }
 
-    private fun cut(s: String, max: Int) = if (s.length > max) s.take(max) + "…" else s
+    private fun cut(s: String, max: Int, cutLongTxt: Boolean) = cutText(s, max, cutLongTxt)
 
     /** 清洗文本：折叠空白、压缩括号内空格、截断；只去掉 Unicode 私有区字符和 base64 */
-    private fun clean(s: CharSequence?, max: Int): String {
-        if (s.isNullOrBlank()) return ""
-        var t = s.toString()
-        if (t.length > 100 && "base64," in t) return ""
-        t = t.filter { Character.getType(it) != Character.PRIVATE_USE.toInt() }
-        t = WS.replace(t, " ").trim()
-        t = OPEN_BRACKET_WS.replace(t, "$1")
-        t = CLOSE_BRACKET_WS.replace(t, "$1")
-        return cut(t, max)
-    }
+    private fun clean(s: CharSequence?, max: Int, cutLongTxt: Boolean): String =
+        cleanText(s, max, cutLongTxt)
 
-    private fun ownLabel(n: AccessibilityNodeInfo): String {
+    private fun ownLabel(n: AccessibilityNodeInfo, cutLongTxt: Boolean): String {
         if (n.isPassword) return if (n.text.isNullOrEmpty()) "" else "••••"
         val interactive = n.isClickable || n.isCheckable || n.isEditable
         val max = if (interactive) MAX_INTERACTIVE else MAX_TEXT
@@ -574,7 +740,7 @@ class FloatingWindowService : AccessibilityService() {
         if (Build.VERSION.SDK_INT >= 30) c.add(n.stateDescription)
         if (Build.VERSION.SDK_INT >= 34) c.add(n.containerTitle)
 
-        for (x in c) clean(x, max).let { if (it.isNotEmpty()) return it }
+        for (x in c) clean(x, max, cutLongTxt).let { if (it.isNotEmpty()) return it }
         if (interactive) {
             val lb = try {
                 n.labeledBy
@@ -583,8 +749,8 @@ class FloatingWindowService : AccessibilityService() {
             }
             if (lb != null) {
                 try {
-                    val lbLabel = ownLabel(lb)
-                    if (lbLabel.isNotEmpty()) return cut(lbLabel, max)
+                    val lbLabel = ownLabel(lb, cutLongTxt)
+                    if (lbLabel.isNotEmpty()) return cut(lbLabel, max, cutLongTxt)
                 } finally {
                     recycleCompat(lb)
                 }
@@ -595,15 +761,19 @@ class FloatingWindowService : AccessibilityService() {
 
     /** 收集被剪掉（不可见）子树里的文字，只给无标签的可交互父节点提供标签 */
     private fun harvestLabel(
-        n: AccessibilityNodeInfo, depth: Int = 0, budget: IntArray = intArrayOf(12)
+        n: AccessibilityNodeInfo,
+        depth: Int = 0,
+        budget: IntArray = intArrayOf(12),
+        cutLongTxt: Boolean = true
     ): String {
         if (depth > 3 || budget[0]-- <= 0) return ""
-        ownLabel(n).let { if (it.isNotEmpty()) return it }
+        ownLabel(n, cutLongTxt).let { if (it.isNotEmpty()) return it }
         val parts = ArrayList<String>()
         for (i in 0 until n.childCount) {
             val c = n.getChild(i) ?: continue
             try {
-                harvestLabel(c, depth + 1, budget).takeIf { it.isNotEmpty() }?.let { parts.add(it) }
+                harvestLabel(c, depth + 1, budget, cutLongTxt).takeIf { it.isNotEmpty() }
+                    ?.let { parts.add(it) }
             } finally {
                 recycleCompat(c)
             }
@@ -666,7 +836,7 @@ class FloatingWindowService : AccessibilityService() {
         }
     }
 
-    private fun joinParts(parts: List<String>, max: Int): String {
+    private fun joinParts(parts: List<String>, max: Int, cutLongTxt: Boolean): String {
         val sb = StringBuilder()
         var prev = ""
         for (p in parts) {
@@ -674,7 +844,7 @@ class FloatingWindowService : AccessibilityService() {
             sb.append(p)
             prev = p
         }
-        return cut(sb.toString(), max)
+        return cut(sb.toString(), max, cutLongTxt)
     }
 
     private fun isPureText(n: UiNode) =
@@ -690,8 +860,8 @@ class FloatingWindowService : AccessibilityService() {
     }
 
     /** 只合并同一父节点下"相邻"的行内片段，不同栏、不同列的间距远大于阈值，不会被合并 */
-    private fun groupInlineText(n: UiNode) {
-        n.children.forEach { groupInlineText(it) }
+    private fun groupInlineText(n: UiNode, cutLongTxt: Boolean) {
+        n.children.forEach { groupInlineText(it, cutLongTxt) }
         if (n.children.size < 2) return
         val out = ArrayList<UiNode>(n.children.size)
         var cur = ArrayList<UiNode>()
@@ -702,7 +872,7 @@ class FloatingWindowService : AccessibilityService() {
                     UiNode(
                         union,
                         "Text",
-                        joinParts(dedupeParts(cur.map { it.label }), MAX_TEXT),
+                        joinParts(dedupeParts(cur.map { it.label }), MAX_TEXT, cutLongTxt),
                         "",
                         false,
                         false,
@@ -727,10 +897,16 @@ class FloatingWindowService : AccessibilityService() {
         n.children.addAll(out)
     }
 
-    private fun extractElements(root: UiNode, w: Int, h: Int, minPx: Int): List<LayoutEl> {
+    private fun extractElements(
+        root: UiNode,
+        w: Int,
+        h: Int,
+        minPx: Int,
+        cutLongTxt: Boolean
+    ): List<LayoutEl> {
         if (w <= 0 || h <= 0) return emptyList()
 
-        groupInlineText(root)
+        groupInlineText(root, cutLongTxt)
         val all = ArrayList<UiNode>()
         fun flatten(n: UiNode) {
             n.order = all.size
@@ -745,7 +921,7 @@ class FloatingWindowService : AccessibilityService() {
         fun visit(n: UiNode, covered: Boolean) {
             var cc = covered
             if (!covered) {
-                decide(n, w, h, screenArea, minPx)?.let {
+                decide(n, w, h, screenArea, minPx, cutLongTxt)?.let {
                     cands.add(it)
                     if (it.coversChildren) cc = true
                 }
@@ -791,7 +967,14 @@ class FloatingWindowService : AccessibilityService() {
         return mergeDuplicates(out)
     }
 
-    private fun decide(n: UiNode, w: Int, h: Int, screenArea: Long, minPx: Int): Cand? {
+    private fun decide(
+        n: UiNode,
+        w: Int,
+        h: Int,
+        screenArea: Long,
+        minPx: Int,
+        cutLongTxt: Boolean
+    ): Cand? {
         if (visibleRect(n.rect, w, h) == null) return null
         val own = n.label
 
@@ -806,11 +989,12 @@ class FloatingWindowService : AccessibilityService() {
                 return if (own.isEmpty()) null else Cand(n, own, false)
             }
             val parts = ArrayList<String>()
-            descendantTexts(n, parts)
-            if (n.hidden.isNotEmpty()) parts.add(cut(n.hidden, 40))
+            descendantTexts(n, parts, limit = if (cutLongTxt) 8 else Int.MAX_VALUE, cutLongTxt = cutLongTxt)
+            if (n.hidden.isNotEmpty()) parts.add(cut(n.hidden, 40, cutLongTxt))
             val merged = joinParts(
                 dedupeParts((if (own.isNotEmpty()) listOf(own) else emptyList()) + parts),
-                MAX_INTERACTIVE
+                MAX_INTERACTIVE,
+                cutLongTxt
             )
             val label = merged.ifEmpty { if (n.idHint.isNotEmpty()) "#${n.idHint}" else "?" }
             return Cand(n, label, true)
@@ -827,9 +1011,9 @@ class FloatingWindowService : AccessibilityService() {
             if (own.isNotEmpty()) return Cand(n, own, !n.hasInteractiveDesc)
             if (!n.hasInteractiveDesc) {
                 val parts = ArrayList<String>()
-                descendantTexts(n, parts)
+                descendantTexts(n, parts, limit = if (cutLongTxt) 8 else Int.MAX_VALUE, cutLongTxt = cutLongTxt)
                 if (parts.isNotEmpty()) return Cand(
-                    n, joinParts(dedupeParts(parts), MAX_TEXT), true
+                    n, joinParts(dedupeParts(parts), MAX_TEXT, cutLongTxt), true
                 )
             }
             return null
@@ -841,13 +1025,20 @@ class FloatingWindowService : AccessibilityService() {
     }
 
     /** 收集子孙文字，有文字时丢弃图片类子节点的描述，避免"图片说明"混进标题 */
-    private fun descendantTexts(n: UiNode, out: MutableList<String>, limit: Int = 8) {
+    private fun descendantTexts(
+        n: UiNode,
+        out: MutableList<String>,
+        limit: Int = 8,
+        cutLongTxt: Boolean = true
+    ) {
         val txt = ArrayList<String>()
         val img = ArrayList<String>()
         fun walk(x: UiNode) {
             for (c in x.children) {
                 if (txt.size >= limit) return
-                if (c.label.isNotEmpty()) (if (c.type == "Img") img else txt).add(cut(c.label, 40))
+                if (c.label.isNotEmpty()) (if (c.type == "Img") img else txt).add(
+                    cut(c.label, 40, cutLongTxt)
+                )
                 else walk(c)
             }
         }

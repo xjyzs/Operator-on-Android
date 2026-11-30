@@ -197,6 +197,7 @@ scroll↓表示下方还有内容,↑表示上方还有内容,←→同理(要�
             }
             lastMarker = null
             ActionFeedback.reset()
+            FloatingWindowService.clearToasts()
             appendUserMessage(text)
             preparedBranchWithoutAppend = false
             val targetSessionId = ChatRepository.currentSessionIdState.value
@@ -465,6 +466,70 @@ scroll↓表示下方还有内容,↑表示上方还有内容,←→同理(要�
     }
 
     // 工具执行
+    private const val DEFAULT_TOOL_RESULT = "ok"
+
+    private class ToolResultHolder(initial: String = DEFAULT_TOOL_RESULT) {
+        private val lock = Any()
+        private var result: String = initial
+        private var closed = false
+
+        fun get(): String = synchronized(lock) { result }
+
+        fun set(value: String) {
+            synchronized(lock) {
+                if (!closed) result = value
+            }
+        }
+
+        fun update(transform: (String) -> String) {
+            synchronized(lock) {
+                if (!closed) result = transform(result)
+            }
+        }
+
+        fun appendNote(note: String) {
+            if (note.isBlank()) return
+            synchronized(lock) {
+                if (!closed) {
+                    result = if (result.isBlank()) note else "$result\n$note"
+                }
+            }
+        }
+
+        fun closeAndGet(): String = synchronized(lock) {
+            closed = true
+            result
+        }
+    }
+
+    private val activeToolResult = AtomicReference<ToolResultHolder?>(null)
+
+    fun setToolResult(result: String) {
+        activeToolResult.get()?.set(result)
+    }
+
+    fun updateToolResult(transform: (String) -> String) {
+        activeToolResult.get()?.update(transform)
+    }
+
+    fun appendToolNote(note: String) {
+        activeToolResult.get()?.appendNote(note)
+    }
+
+    fun getToolResult(): String? = activeToolResult.get()?.get()
+
+    internal suspend fun withToolResult(block: suspend () -> Unit): String {
+        val holder = ToolResultHolder(DEFAULT_TOOL_RESULT)
+        val prev = activeToolResult.getAndSet(holder)
+        return try {
+            block()
+            holder.closeAndGet()
+        } finally {
+            holder.closeAndGet()
+            activeToolResult.compareAndSet(holder, prev)
+        }
+    }
+
     private enum class Kind { CONTINUE, TAKE_OVER, FINISHED }
     private class ToolOutcome(val kind: Kind, val message: String = "")
 
@@ -481,14 +546,15 @@ scroll↓表示下方还有内容,↑表示上方还有内容,←→同理(要�
                 val args =
                     runCatching { JsonParser.parseString(c.arguments).asJsonObject }.getOrNull()
                 val result = when {
-                    args == null -> "error: arguments 不是合法 JSON"
+                    args == null -> "error:arguments不是合法JSON"
                     c.name == "finish" -> {
                         outcome =
-                            ToolOutcome(Kind.FINISHED, args.get("message")?.asString ?: ""); "ok"
+                            ToolOutcome(Kind.FINISHED, args.get("message")?.asString ?: ""); DEFAULT_TOOL_RESULT
                     }
 
                     c.name == "take_over" -> {
-                        outcome = ToolOutcome(Kind.TAKE_OVER); "ok"
+                        outcome = ToolOutcome(Kind.TAKE_OVER)
+                        "已请求人类接管"
                     }
 
                     else -> try {
@@ -496,13 +562,14 @@ scroll↓表示下方还有内容,↑表示上方还有内容,←→同理(要�
                             InputControlUtils.displayId.takeIf { it != -1 }
                                 ?: throw IllegalStateException("虚拟屏不可用")
                         } else null
-                        runTool(c.name, args, vd)
-                        delay(MIN_DELAY_TIME_MILLISECOND.milliseconds)
-                        "ok"
+                        withToolResult {
+                            runTool(c.name, args, vd)
+                            delay(MIN_DELAY_TIME_MILLISECOND.milliseconds)
+                        }
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Exception) {
-                        "error: ${e.message}"
+                        "error:${e.message}"
                     }
                 }
                 ChatRepository.append(toolMsg(c.id, result))
@@ -553,7 +620,7 @@ scroll↓表示下方还有内容,↑表示上方还有内容,←→同理(要�
             "launch" -> com.xjyzs.operator.utils.execute.launch(a["app"].asString, displayId)
             "back" -> back(displayId)
             "wait" -> wait(a["seconds"].asFloat)
-            "long_press" -> longPress(ctx, a["x"].asFloat, a["y"].asFloat, displayId)
+            "long_press" -> longPress(ctx, a["x"].asFloat, a["y"].asFloat,a["seconds"].asFloat, displayId)
             "double_tap" -> doubleTap(ctx, a["x"].asFloat, a["y"].asFloat, displayId)
             else -> throw IllegalArgumentException("unknown tool: $name")
         }
@@ -619,6 +686,22 @@ data class LayoutResp(
     val layout: String, val accessibilityReadable: Boolean
 )
 
+internal fun formatScreenLayout(
+    warning: String = "",
+    appName: String,
+    layout: String,
+    toasts: List<String> = emptyList()
+): String = buildString {
+    append("<screen_layout>\n")
+    append(warning)
+    append("App:").append(appName).append('\n')
+    for (toast in toasts) {
+        append("[Toast]").append(toast).append('\n')
+    }
+    append(layout)
+    append("\n</screen_layout>")
+}
+
 suspend fun buildUserMessage(
     text: String, usesVirtualDisplay: Boolean = SharedState._usesVirtualDisplay.value
 ): ChatMessage {
@@ -635,8 +718,14 @@ suspend fun buildUserMessage(
     val currentHomePackage = getDefaultLauncherPackage(context = SharedState.appContext)
     val currentApp = getAppName(currentAppPackageName)
     if (currentAppPackageName == "com.xjyzs.operator" || currentAppPackageName == currentHomePackage) {
+        val toasts = FloatingWindowService.consumeToasts()
         val userText =
-            (if (text.isNotEmpty()) "<user_task>\n$text\n</user_task>\n" else "") + "<screen_layout>\nApp:系统桌面\n请先用launch启动应用\n</screen_layout>"
+            (if (text.isNotEmpty()) "<user_task>\n$text\n</user_task>\n" else "") +
+                formatScreenLayout(
+                    appName = "系统桌面",
+                    layout = "请先用launch启动应用",
+                    toasts = toasts
+                )
         return ChatMessage(
             role = Role.USER,
             text = userText,
@@ -655,11 +744,18 @@ suspend fun buildUserMessage(
             Pair(layoutDeferred.await(), screenshotDeferred.await())
         }
 
+        val toasts = FloatingWindowService.consumeToasts()
         val curImage = base64.takeIf { it.isNotEmpty() }
         val warning = ActionFeedback.analyze(prevImage, curImage, marker)
 
         val userText =
-            (if (text.isNotEmpty()) "<user_task>\n$text\n</user_task>\n" else "") + "<screen_layout>\n" + warning + "App:${currentApp}\n" + layout.layout + "\n</screen_layout>"
+            (if (text.isNotEmpty()) "<user_task>\n$text\n</user_task>\n" else "") +
+                formatScreenLayout(
+                    warning = warning,
+                    appName = currentApp,
+                    layout = layout.layout,
+                    toasts = toasts
+                )
         return ChatMessage(
             role = Role.USER,
             text = userText,

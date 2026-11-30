@@ -12,6 +12,7 @@ import android.view.ViewTreeObserver
 import android.view.WindowManager
 import android.view.WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
 import com.xjyzs.operator.FloatingWindowService
+import com.xjyzs.operator.utils.AgentController
 import com.xjyzs.operator.utils.InputControlUtils
 import com.xjyzs.operator.utils.data.DisplayMetricsStore
 import com.xjyzs.operator.utils.data.ImageMarker
@@ -24,6 +25,7 @@ import java.io.FileDescriptor
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
 
 const val MIN_DELAY_TIME_MILLISECOND = 1500 // 内置的通用最小等待时间
 const val SHORT_DELAY_TIME_MILLISECOND = 500 // 内置的短等待时间
@@ -82,12 +84,14 @@ suspend fun getCurrentPkg(displayId: Int? = null): String {
     return "系统桌面\n请先用Launch启动应用"
 }
 
+data class Position(val x: Float, val y: Float)
+
 suspend fun tap(context: Context, x: Float, y: Float, displayId: Int? = null) {
-    if (x > 999 || y > 999) throw IllegalArgumentException("坐标范围应在[0,999]内")
+    val pos = repairXY(x, y)
     val isMainScreen = (displayId == null || displayId == 0)
-    lastMarker = ImageMarker.Tap(x, y)
-    val finalX = toRealX(x)
-    val finalY = toRealY(y)
+    lastMarker = ImageMarker.Tap(pos.x, pos.y)
+    val finalX = toRealX(pos.x)
+    val finalY = toRealY(pos.y)
     val doOperation: suspend () -> Unit = {
         ShellExecutor.getInstance().execute("input tap $finalX $finalY")
     }
@@ -101,13 +105,14 @@ suspend fun tap(context: Context, x: Float, y: Float, displayId: Int? = null) {
 suspend fun swipe(
     context: Context, x1: Float, y1: Float, x2: Float, y2: Float, displayId: Int? = null
 ) {
-    if (x1 > 999 || y1 > 999 || x2 > 999 || y2 > 999) throw IllegalArgumentException("坐标范围应在[0,999]内")
+    val pos1 = repairXY(x1, y1)
+    val pos2 = repairXY(x2, y2)
     val isMainScreen = (displayId == null || displayId == 0)
-    lastMarker = ImageMarker.Swipe(x1, y1, x2, y2)
-    val x1 = toRealX(x1)
-    val y1 = toRealY(y1)
-    val x2 = toRealX(x2)
-    val y2 = toRealY(y2)
+    lastMarker = ImageMarker.Swipe(pos1.x, pos1.y, pos2.x, pos2.y)
+    val x1 = toRealX(pos1.x)
+    val y1 = toRealY(pos1.y)
+    val x2 = toRealX(pos2.x)
+    val y2 = toRealY(pos2.y)
     val distSq = (x1 - x2) * (x1 - x2) + (y1 - y2) * (y1 - y2)
     val durationMs = max(1000f, min(distSq / 1000, 2000f)).toLong()
     val doOperation: suspend () -> Unit = {
@@ -148,34 +153,38 @@ suspend fun swipeUntil(
     maxSwipes: Int = 10,
     displayId: Int? = null
 ) {
-    if (x1 > 999 || y1 > 999 || x2 > 999 || y2 > 999) throw IllegalArgumentException("坐标范围应在[0,999]内")
+    if (maxSwipes < 1) throw IllegalArgumentException("至少滑动1次")
+    val pos1 = repairXY(x1, y1)
+    val pos2 = repairXY(x2, y2)
     val isMainScreen = (displayId == null || displayId == 0)
     var swipesLast = maxSwipes
     val currentAppPackageName = getCurrentPkg(displayId)
     var lastLayout = ""
     var stuckCount = 0
     while (swipesLast > 0) {
-        val layout = FloatingWindowService.getLayout(displayId, currentAppPackageName)
+        val layout = FloatingWindowService.getLayout(displayId, currentAppPackageName,false)
         if (!layout.accessibilityReadable && extractAfterLine(
-                layout.layout,
-                "App:"
+                layout.layout, "App:"
             ).length < 16
         ) throw IllegalArgumentException("screen_layout无有效文字")
-        if (layout.layout.contains(txt, ignoreCase = true)) break
+        if (layout.layout.contains(txt, ignoreCase = true)) {
+            AgentController.setToolResult("已找到目标内容,共滑动${maxSwipes - swipesLast}次")
+            break
+        }
         if (layout.layout == lastLayout) {
             stuckCount++
             if (stuckCount >= 3) {
                 val times = maxSwipes - swipesLast
-                throw IllegalArgumentException("连续滑动3次后,screen_layout无变化" + if (times != 3) "共滑动${times}次" else "")
+                throw IllegalArgumentException("最后3次滑动未引起screen_layout变化,共滑动${times}次")
             }
         } else stuckCount = 0
         lastLayout = layout.layout
 
-        lastMarker = ImageMarker.Swipe(x1, y1, x2, y2)
-        val x1 = toRealX(x1)
-        val y1 = toRealY(y1)
-        val x2 = toRealX(x2)
-        val y2 = toRealY(y2)
+        lastMarker = ImageMarker.Swipe(pos1.x, pos1.y, pos2.x, pos2.y)
+        val x1 = toRealX(pos1.x)
+        val y1 = toRealY(pos1.y)
+        val x2 = toRealX(pos2.x)
+        val y2 = toRealY(pos2.y)
         val distSq = (x1 - x2) * (x1 - x2) + (y1 - y2) * (y1 - y2)
         val durationMs = max(1000f, min(distSq / 1000, 2000f)).toLong()
         val doOperation: suspend () -> Unit = {
@@ -188,8 +197,10 @@ suspend fun swipeUntil(
             )
         }
         if (isMainScreen) context.sendBroadcast(Intent("ACTION_DISABLE_TOUCH_THROUGH"))
+        CPUFreq.waitForPageStable(packageName = currentAppPackageName, stableCount = 2)
         swipesLast--
     }
+    if (swipesLast == 0) throw IllegalArgumentException("已滑动${maxSwipes}次,未找到目标内容")
 }
 
 suspend fun enter(displayId: Int? = null) {
@@ -202,7 +213,9 @@ suspend fun enter(displayId: Int? = null) {
 suspend fun launch(app: String, displayId: Int? = null) {
     lastMarker = null
     ensureAppsInit(SharedState.appContext)
-    val packageName = getPackageName(app) ?: throw IllegalArgumentException("应用不存在: $app")
+    var packageName = getPackageName(app)
+    if (packageName == null) if (!pkgExist(app)) throw IllegalArgumentException("未找到应用:$app")
+    else packageName = app
     if (displayId != null) InputControlUtils.moveAppToDisplay(packageName, displayId)
     else ShellExecutor.getInstance()
         .execute("am start --display 0 -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -f 0x10200000 -n $(cmd package resolve-activity --brief $packageName | tail -n 1)")
@@ -230,30 +243,33 @@ suspend fun home(displayId: Int? = null) {
     ShellExecutor.getInstance().execute(command)
 }
 
-suspend fun longPress(context: Context, x: Float, y: Float, displayId: Int? = null) {
-    if (x > 999 || y > 999) throw IllegalArgumentException("坐标范围应在[0,999]内")
+suspend fun longPress(
+    context: Context, x: Float, y: Float, seconds: Float, displayId: Int? = null
+) {
+    val pos = repairXY(x, y)
     val isMainScreen = (displayId == null || displayId == 0)
-    lastMarker = ImageMarker.Tap(x, y)
-    val finalX = toRealX(x)
-    val finalY = toRealY(y)
+    lastMarker = ImageMarker.Tap(pos.x, pos.y)
+    val finalX = toRealX(pos.x)
+    val finalY = toRealY(pos.y)
     val doOperation: suspend () -> Unit = {
-        ShellExecutor.getInstance().execute("input swipe $finalX $finalY $finalX $finalY 1800")
+        ShellExecutor.getInstance()
+            .execute("input swipe $finalX $finalY $finalX $finalY ${(seconds * 1000).toLong()}")
     }
     if (isMainScreen) SharedState.withTouchThroughEnabled(doOperation)
     else {
         InputControlUtils.longPress(
-            finalX.toInt(), finalY.toInt(), displayId, 1800
+            finalX.toInt(), finalY.toInt(), displayId, (seconds * 1000).toLong()
         )
     }
     if (isMainScreen) context.sendBroadcast(Intent("ACTION_DISABLE_TOUCH_THROUGH"))
 }
 
 suspend fun doubleTap(context: Context, x: Float, y: Float, displayId: Int? = null) {
-    if (x > 999 || y > 999) throw IllegalArgumentException("坐标范围应在[0,999]内")
+    val pos = repairXY(x, y)
     val isMainScreen = (displayId == null || displayId == 0)
-    lastMarker = ImageMarker.Tap(x, y)
-    val finalX = toRealX(x)
-    val finalY = toRealY(y)
+    lastMarker = ImageMarker.Tap(pos.x, pos.y)
+    val finalX = toRealX(pos.x)
+    val finalY = toRealY(pos.y)
     val doOperation: suspend () -> Unit = {
         ShellExecutor.getInstance().execute("input tap $finalX $finalY")
         delay(100.milliseconds)
@@ -332,4 +348,20 @@ fun extractAfterLine(text: String, marker: String): String {
     if (idx < 0) return ""
     val lineEnd = text.indexOf('\n', idx + marker.length)
     return if (lineEnd < 0) "" else text.substring(lineEnd + 1)
+}
+
+fun repairXY(x: Float, y: Float): Position {
+    var x = x
+    var y = y
+    if (x in 1000.0..9999.0 || y in 1000.0..9999.0) {
+        AgentController.setToolResult("warning:坐标范围应在[0,999]内,已自动除以10")
+        x /= 10
+        y /= 10
+    } else if (x > 999 || y > 999 || x < 0 || y < 0) throw IllegalArgumentException("坐标范围应在[0,999]内")
+    else if (x < 1 && y < 1 && x != 0f && y != 0f) {
+        AgentController.setToolResult("warning:坐标范围应在[0,999]内,已自动乘1000")
+        x *= 1000
+        y *= 1000
+    }
+    return Position(x, y)
 }
