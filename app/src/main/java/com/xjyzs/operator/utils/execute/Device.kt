@@ -162,7 +162,7 @@ suspend fun swipeUntil(
     var lastLayout = ""
     var stuckCount = 0
     while (swipesLast > 0) {
-        val layout = FloatingWindowService.getLayout(displayId, currentAppPackageName,false)
+        val layout = FloatingWindowService.getLayout(displayId, currentAppPackageName, false)
         if (!layout.accessibilityReadable && extractAfterLine(
                 layout.layout, "App:"
             ).length < 16
@@ -284,20 +284,38 @@ suspend fun doubleTap(context: Context, x: Float, y: Float, displayId: Int? = nu
 }
 
 suspend fun waitForTouchThroughEnabled(view: View) {
-    val params = view.layoutParams as WindowManager.LayoutParams
+    if (!view.isAttachedToWindow || view.visibility != View.VISIBLE || view.windowVisibility != View.VISIBLE) {
+        return
+    }
+    val params = view.layoutParams as? WindowManager.LayoutParams ?: return
     if (params.flags and FLAG_NOT_TOUCHABLE != 0) return
+    val vto = view.viewTreeObserver
+    if (!vto.isAlive) return
     suspendCancellableCoroutine { cont ->
-        val vto = view.viewTreeObserver
         val listener = object : ViewTreeObserver.OnGlobalLayoutListener {
             override fun onGlobalLayout() {
-                if (params.flags and FLAG_NOT_TOUCHABLE != 0) {
-                    view.viewTreeObserver.removeOnGlobalLayoutListener(this)
-                    cont.resume(Unit) {}
+                if (params.flags and FLAG_NOT_TOUCHABLE != 0 || !view.isAttachedToWindow) {
+                    val currentVto = view.viewTreeObserver
+                    if (currentVto.isAlive) {
+                        currentVto.removeOnGlobalLayoutListener(this)
+                    } else if (vto.isAlive) {
+                        vto.removeOnGlobalLayoutListener(this)
+                    }
+                    if (cont.isActive) {
+                        cont.resume(Unit) {}
+                    }
                 }
             }
         }
         vto.addOnGlobalLayoutListener(listener)
-        cont.invokeOnCancellation { view.viewTreeObserver.removeOnGlobalLayoutListener(listener) }
+        cont.invokeOnCancellation {
+            val currentVto = view.viewTreeObserver
+            if (currentVto.isAlive) {
+                currentVto.removeOnGlobalLayoutListener(listener)
+            } else if (vto.isAlive) {
+                vto.removeOnGlobalLayoutListener(listener)
+            }
+        }
         val wm = view.context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
         params.flags = params.flags or FLAG_NOT_TOUCHABLE
         wm.updateViewLayout(view, params)
@@ -306,11 +324,33 @@ suspend fun waitForTouchThroughEnabled(view: View) {
 }
 
 suspend fun waitForViewGone(view: View) {
+    if (!view.isAttachedToWindow || view.visibility != View.VISIBLE || view.windowVisibility != View.VISIBLE) {
+        return
+    }
+    val vto = view.viewTreeObserver
+    if (!vto.isAlive) return
     suspendCancellableCoroutine { cont ->
-        val listener = object : ViewTreeObserver.OnPreDrawListener {
+        var preDrawListener: ViewTreeObserver.OnPreDrawListener? = null
+        var attachListener: View.OnAttachStateChangeListener? = null
+
+        fun cleanup() {
+            attachListener?.let { view.removeOnAttachStateChangeListener(it) }
+            attachListener = null
+            preDrawListener?.let { listener ->
+                val currentVto = view.viewTreeObserver
+                if (currentVto.isAlive) {
+                    currentVto.removeOnPreDrawListener(listener)
+                } else if (vto.isAlive) {
+                    vto.removeOnPreDrawListener(listener)
+                }
+            }
+            preDrawListener = null
+        }
+
+        preDrawListener = object : ViewTreeObserver.OnPreDrawListener {
             override fun onPreDraw(): Boolean {
-                if (view.translationX == 114514f) {
-                    view.viewTreeObserver.removeOnPreDrawListener(this)
+                if (view.translationX == 114514f || !view.isAttachedToWindow || view.visibility != View.VISIBLE) {
+                    cleanup()
                     if (cont.isActive) {
                         cont.resume(Unit) {}
                     }
@@ -318,19 +358,33 @@ suspend fun waitForViewGone(view: View) {
                 return true
             }
         }
-        view.viewTreeObserver.addOnPreDrawListener(listener)
-        cont.invokeOnCancellation {
-            view.viewTreeObserver.removeOnPreDrawListener(listener)
+        attachListener = object : View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(v: View) {}
+            override fun onViewDetachedFromWindow(v: View) {
+                cleanup()
+                if (cont.isActive) {
+                    cont.resume(Unit) {}
+                }
+            }
         }
+        vto.addOnPreDrawListener(preDrawListener)
+        view.addOnAttachStateChangeListener(attachListener)
+        view.invalidate()
+        cont.invokeOnCancellation { cleanup() }
     }
 }
 
-suspend fun awaitFrame() = withContext(Dispatchers.Main) {
+suspend fun awaitFrame() = withContext(Dispatchers.Main.immediate) {
     suspendCancellableCoroutine { cont ->
-        Choreographer.getInstance().postFrameCallback {
+        val choreographer = Choreographer.getInstance()
+        val callback = Choreographer.FrameCallback {
             if (cont.isActive) {
                 cont.resume(Unit) {}
             }
+        }
+        choreographer.postFrameCallback(callback)
+        cont.invokeOnCancellation {
+            choreographer.removeFrameCallback(callback)
         }
     }
 }

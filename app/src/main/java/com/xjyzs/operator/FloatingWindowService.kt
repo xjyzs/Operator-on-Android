@@ -402,13 +402,23 @@ class FloatingWindowService : AccessibilityService() {
                 "ACTION_ENABLE_TOUCH_THROUGH" -> {
                     layoutParams.flags =
                         FLAG_NOT_FOCUSABLE or FLAG_NOT_TOUCHABLE or FLAG_LAYOUT_NO_LIMITS
-                    mWindowManager.updateViewLayout(mFloatingView, layoutParams)
+                    if (isViewAdded) {
+                        try {
+                            mWindowManager.updateViewLayout(mFloatingView, layoutParams)
+                        } catch (_: Exception) {
+                        }
+                    }
                 }
 
                 "ACTION_DISABLE_TOUCH_THROUGH" -> {
                     layoutParams.flags =
                         FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or FLAG_LAYOUT_NO_LIMITS
-                    mWindowManager.updateViewLayout(mFloatingView, layoutParams)
+                    if (isViewAdded) {
+                        try {
+                            mWindowManager.updateViewLayout(mFloatingView, layoutParams)
+                        } catch (_: Exception) {
+                        }
+                    }
                 }
 
                 "ACTION_UPDATE_FLOATING_STATE" -> {
@@ -454,11 +464,7 @@ class FloatingWindowService : AccessibilityService() {
             }
             isViewAdded = false
         }
-        if (overlayInitialized) {
-            SharedState.overlay = FloatingOverlay(mFloatingView)
-        } else {
-            SharedState.overlay = null
-        }
+        SharedState.overlay = null
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
