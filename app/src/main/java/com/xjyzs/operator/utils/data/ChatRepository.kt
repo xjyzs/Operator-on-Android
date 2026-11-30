@@ -1,6 +1,8 @@
 package com.xjyzs.operator.utils.data
 
 import android.content.Context
+import android.content.SharedPreferences
+import androidx.core.content.edit
 import com.xjyzs.operator.utils.execute.ActionFeedback
 import com.xjyzs.operator.utils.execute.lastMarker
 import kotlinx.coroutines.CompletableDeferred
@@ -23,12 +25,16 @@ data class BranchInfo(
 )
 
 object ChatRepository {
+    private const val PREF_NAME = "session_state"
+    private const val KEY_LAST_SESSION_ID = "last_session_id"
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val ready = CompletableDeferred<Unit>()
     private val initMutex = Mutex()
     private val repoMutex = Mutex()
     private lateinit var dao: MessageDao
     private lateinit var tokensDao: SessionTokensDao
+    private var pref: SharedPreferences? = null
     private var sessionId = 1L
 
     private var allSessionMessages: List<ChatMessage> = emptyList()
@@ -57,11 +63,16 @@ object ChatRepository {
         if (ready.isCompleted) return
         initMutex.withLock {
             if (ready.isCompleted) return
-            val db = AppDatabase.get(context)
+            val appContext = context.applicationContext
+            pref = appContext.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+            val db = AppDatabase.get(appContext)
             dao = db.messageDao()
             tokensDao = db.sessionTokensDao()
             dao.fixStreaming()
-            val sid = dao.maxSessionId() ?: 1L
+            val savedSid = pref?.getLong(KEY_LAST_SESSION_ID, -1L) ?: -1L
+            val allIds = dao.allSessionIds()
+            val maxDbSid = maxOf(dao.maxSessionId() ?: 0L, tokensDao.maxSessionId() ?: 0L)
+            val sid = resolveInitialSessionId(savedSid, allIds, maxDbSid)
             repoMutex.withLock {
                 loadSessionLocked(sid)
             }
@@ -72,6 +83,7 @@ object ChatRepository {
     private suspend fun loadSessionLocked(sid: Long) {
         sessionId = sid
         _currentSessionId.value = sid
+        saveSessionId(sid)
         preferredChild.clear()
         _sessionTokens.value = tokensDao.get(sid)?.toModel() ?: SessionTokens()
         allSessionMessages = dao.allInSession(sid).map { it.toModel() }
@@ -331,6 +343,7 @@ object ChatRepository {
         repoMutex.withLock {
             sessionId = maxOf(dao.maxSessionId() ?: 0L, tokensDao.maxSessionId() ?: 0L) + 1
             _currentSessionId.value = sessionId
+            saveSessionId(sessionId)
             allSessionMessages = emptyList()
             preferredChild.clear()
             _messages.value = emptyList()
@@ -405,5 +418,19 @@ object ChatRepository {
     suspend fun getAllSessionFirstUserMessages(): Map<Long, String> {
         ready.await()
         return dao.allSessionFirstUserMessages().associate { it.sessionId to it.text }
+    }
+
+    private fun saveSessionId(sid: Long) {
+        pref?.edit { putLong(KEY_LAST_SESSION_ID, sid) }
+    }
+
+    internal fun resolveInitialSessionId(
+        savedSessionId: Long,
+        existingSessionIds: Collection<Long>,
+        maxDbSessionId: Long
+    ): Long = when {
+        savedSessionId in existingSessionIds -> savedSessionId
+        savedSessionId > 0L && savedSessionId == maxDbSessionId + 1 -> savedSessionId
+        else -> if (maxDbSessionId > 0L) maxDbSessionId else 1L
     }
 }

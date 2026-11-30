@@ -51,6 +51,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
@@ -62,6 +63,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.semantics.contentDescription
@@ -79,6 +81,8 @@ import com.xjyzs.operator.utils.InputControlUtils
 import com.xjyzs.operator.utils.NotificationUtils
 import com.xjyzs.operator.utils.RunningState
 import com.xjyzs.operator.utils.clickVibrate
+import com.xjyzs.operator.utils.getCachedAppIcon
+import com.xjyzs.operator.utils.loadAppIcon
 import com.xjyzs.operator.utils.data.BranchInfo
 import com.xjyzs.operator.utils.data.ChatMessage
 import com.xjyzs.operator.utils.data.DisplayMetricsStore
@@ -478,6 +482,27 @@ fun AppSelectorDialog(
                 }
             } else {
                 var filter by remember { mutableStateOf("") }
+                val initialIgnoredSet = remember(apps, showSwitch) {
+                    if (showSwitch) {
+                        apps.asSequence()
+                            .filter { SharedState.isIgnoreAppLayout(it.packageName) }
+                            .map { it.packageName }
+                            .toSet()
+                    } else {
+                        emptySet()
+                    }
+                }
+                val displayApps = remember(apps, showSwitch, initialIgnoredSet) {
+                    if (showSwitch) {
+                        apps.sortedByDescending { it.packageName in initialIgnoredSet }
+                    } else {
+                        apps
+                    }
+                }
+                val filteredApps = remember(displayApps, filter) {
+                    if (filter.isBlank()) displayApps
+                    else displayApps.filter { it.name.contains(filter, ignoreCase = true) }
+                }
                 Column {
                     TextField(
                         filter,
@@ -488,16 +513,11 @@ fun AppSelectorDialog(
                             .semantics { contentDescription = "app_search_input" },
                         leadingIcon = { Icon(Icons.Default.Search, null) })
                     LazyColumn(modifier = Modifier.fillMaxSize()) {
-                        val displayApps = if (showSwitch) {
-                            apps.sortedByDescending { SharedState.isIgnoreAppLayout(it.packageName) }
-                        } else {
-                            apps
-                        }
                         items(
-                            displayApps.filter { it.name.contains(filter, ignoreCase = true) },
+                            filteredApps,
                             key = { it.packageName }) { app ->
                             val isIgnored =
-                                remember { mutableStateOf(SharedState.isIgnoreAppLayout(app.packageName)) }
+                                remember(app.packageName) { mutableStateOf(SharedState.isIgnoreAppLayout(app.packageName)) }
 
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
@@ -537,17 +557,37 @@ fun AppSelectorDialog(
 
 @Composable
 fun AppListItem(app: AppInfo, onClick: (() -> Unit)? = null) {
+    val context = LocalContext.current
+    val iconSizePx = with(LocalDensity.current) { 48.dp.roundToPx() }
+    val iconBitmap by produceState(
+        initialValue = getCachedAppIcon(app.packageName),
+        key1 = app.packageName
+    ) {
+        if (value == null) {
+            value = loadAppIcon(context, app, iconSizePx)
+        }
+    }
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .then(if (onClick != null) Modifier.clickable { onClick() } else Modifier)
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically) {
-        Image(
-            bitmap = app.icon.toComposeImageBitmap(),
-            contentDescription = app.name,
-            modifier = Modifier.size(48.dp)
-        )
+        val bmp = iconBitmap
+        if (bmp != null) {
+            Image(
+                bitmap = bmp,
+                contentDescription = app.name,
+                modifier = Modifier.size(48.dp)
+            )
+        } else {
+            Box(
+                modifier = Modifier
+                    .size(48.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(MaterialTheme.colorScheme.surfaceContainerHighest)
+            )
+        }
         Spacer(modifier = Modifier.width(16.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(

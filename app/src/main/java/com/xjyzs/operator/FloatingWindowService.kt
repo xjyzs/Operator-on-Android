@@ -46,11 +46,11 @@ import com.xjyzs.operator.utils.LayoutResp
 import com.xjyzs.operator.utils.MyLifecycleOwner
 import com.xjyzs.operator.utils.NotificationUtils
 import com.xjyzs.operator.utils.data.ChatRepository
-import com.xjyzs.operator.utils.data.DisplayMetricsStore
 import com.xjyzs.operator.utils.data.DisplayMetricsStore.height
 import com.xjyzs.operator.utils.data.DisplayMetricsStore.width
 import com.xjyzs.operator.utils.data.SharedState
 import com.xjyzs.operator.utils.execute.CPUFreq
+import com.xjyzs.operator.utils.execute.ensureAppsInit
 import com.xjyzs.operator.utils.execute.getAppName
 import com.xjyzs.operator.utils.execute.screenshot
 import com.xjyzs.operator.utils.ui.FloatingOverlay
@@ -235,7 +235,10 @@ class FloatingWindowService : AccessibilityService() {
         Looper.myQueue().addIdleHandler {
             if (!isServiceDestroyed) {
                 ensureOverlayInitialized()
-                serviceScope.launch { ChatRepository.init(applicationContext) }
+                serviceScope.launch {
+                    ChatRepository.init(applicationContext)
+                    ensureAppsInit(applicationContext)
+                }
             }
             false
         }

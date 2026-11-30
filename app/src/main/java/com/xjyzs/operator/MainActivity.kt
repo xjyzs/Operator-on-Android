@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
+import android.os.Looper
 import android.os.Vibrator
 import android.os.VibratorManager
 import android.provider.Settings
@@ -150,7 +151,9 @@ import com.xjyzs.operator.utils.data.SharedState.apiPref
 import com.xjyzs.operator.utils.execute.CPUFreq
 import com.xjyzs.operator.utils.execute.ShellExecutor
 import com.xjyzs.operator.utils.execute.ShellType
+import com.xjyzs.operator.utils.getCachedInstalledApps
 import com.xjyzs.operator.utils.getInstalledApps
+import com.xjyzs.operator.utils.preloadAppsInBackground
 import com.xjyzs.operator.utils.ui.AppSelectorDialog
 import com.xjyzs.operator.utils.ui.ChatAutoScrollEffect
 import com.xjyzs.operator.utils.ui.ChatAutoScrollState
@@ -215,7 +218,7 @@ fun MainUI() {
     var showDialog by remember { mutableStateOf(false) }
     var showVirtualScreenPreview by remember { mutableStateOf(false) }
 
-    var installedApps by remember { mutableStateOf<List<AppInfo>>(emptyList()) }
+    var installedApps by remember { mutableStateOf(getCachedInstalledApps(context).orEmpty()) }
     var isLoadingApps by remember { mutableStateOf(false) }
 
     val leftDrawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
@@ -262,16 +265,26 @@ fun MainUI() {
 
     LaunchedEffect(Unit) {
         withFrameNanos { }
+        val appContext = context.applicationContext
         withContext(Dispatchers.IO) {
-            ChatRepository.init(context.applicationContext)
+            ChatRepository.init(appContext)
+        }
+        Looper.myQueue().addIdleHandler {
+            preloadAppsInBackground(appContext, includeAiApps = true)
+            false
         }
     }
 
     LaunchedEffect(showDialog) {
-        if (showDialog && installedApps.isEmpty()) {
-            isLoadingApps = true
-            installedApps = withContext(Dispatchers.IO) { getInstalledApps(context) }
-            isLoadingApps = false
+        if (showDialog) {
+            val cached = getCachedInstalledApps(context)
+            if (cached != null) {
+                installedApps = cached
+            } else {
+                isLoadingApps = installedApps.isEmpty()
+                installedApps = getInstalledApps(context)
+                isLoadingApps = false
+            }
         }
     }
 
@@ -966,21 +979,6 @@ fun RightDrawerContent(
                 Row(modifier = Modifier.fillMaxWidth()) {
                     Column(Modifier.weight(1f)) {
                         Text(
-                            stringResource(R.string.output_label),
-                            color = MaterialTheme.colorScheme.secondary,
-                            fontSize = 13.sp,
-                            modifier = Modifier.padding(start = 4.dp)
-                        )
-                        Text(
-                            sessionTokens.completionTokens.toString(),
-                            fontSize = 18.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(start = 4.dp)
-                        )
-                    }
-                    Column(Modifier.weight(1f)) {
-                        Text(
                             stringResource(R.string.input_label),
                             color = MaterialTheme.colorScheme.secondary,
                             fontSize = 13.sp,
@@ -994,24 +992,24 @@ fun RightDrawerContent(
                             modifier = Modifier.padding(start = 4.dp)
                         )
                     }
-                }
-                Spacer(Modifier.height(6.dp))
-                Row(modifier = Modifier.fillMaxWidth()) {
-                    Column(Modifier.weight(1f)) {
+                    Column(Modifier.weight(0.9f)) {
                         Text(
-                            stringResource(R.string.cache_hit_label),
+                            stringResource(R.string.output_label),
                             color = MaterialTheme.colorScheme.secondary,
                             fontSize = 13.sp,
                             modifier = Modifier.padding(start = 4.dp)
                         )
                         Text(
-                            cacheHitText,
+                            sessionTokens.completionTokens.toString(),
                             fontSize = 18.sp,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.padding(start = 4.dp)
                         )
                     }
+                }
+                Spacer(Modifier.height(6.dp))
+                Row(modifier = Modifier.fillMaxWidth()) {
                     Column(Modifier.weight(1f)) {
                         Text(
                             stringResource(R.string.cache_label),
@@ -1021,6 +1019,21 @@ fun RightDrawerContent(
                         )
                         Text(
                             sessionTokens.cachedTokens.toString(),
+                            fontSize = 18.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(start = 4.dp)
+                        )
+                    }
+                    Column(Modifier.weight(0.9f)) {
+                        Text(
+                            stringResource(R.string.cache_hit_label),
+                            color = MaterialTheme.colorScheme.secondary,
+                            fontSize = 13.sp,
+                            modifier = Modifier.padding(start = 4.dp)
+                        )
+                        Text(
+                            cacheHitText,
                             fontSize = 18.sp,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -1045,7 +1058,7 @@ fun RightDrawerContent(
                             modifier = Modifier.padding(start = 4.dp)
                         )
                     }
-                    Column(Modifier.weight(1f)) {
+                    Column(Modifier.weight(0.9f)) {
                         Text(
                             stringResource(R.string.avg_ttft_label),
                             color = MaterialTheme.colorScheme.secondary,
@@ -1334,7 +1347,7 @@ fun MainScaffold(
                                         text = modelDisplayName.substringAfterLast('/'),
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f,fill = false)
+                                        modifier = Modifier.weight(1f, fill = false)
                                     )
                                     if (tierDisplay != null) {
                                         Spacer(Modifier.size(4.dp))

@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
+import android.os.Looper
 import android.os.Vibrator
 import android.os.VibratorManager
 import androidx.activity.ComponentActivity
@@ -46,6 +47,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -59,11 +61,12 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.xjyzs.operator.ui.theme.OperatorTheme
-import com.xjyzs.operator.utils.AppInfo
 import com.xjyzs.operator.utils.clickVibrate
 import com.xjyzs.operator.utils.data.ModelConfigRepository
 import com.xjyzs.operator.utils.data.SharedState
+import com.xjyzs.operator.utils.getCachedInstalledApps
 import com.xjyzs.operator.utils.getInstalledApps
+import com.xjyzs.operator.utils.preloadAppsInBackground
 import com.xjyzs.operator.utils.ui.AppSelectorDialog
 import com.xjyzs.operator.utils.ui.CardEntry
 import com.xjyzs.operator.ui.ProviderEditScreen
@@ -71,8 +74,6 @@ import com.xjyzs.operator.ui.ProviderListScreen
 import com.xjyzs.operator.utils.ui.SmallTitle
 import com.xjyzs.operator.utils.ui.SwitchRow
 import com.xjyzs.operator.utils.ui.setVirtualDisplayEnabled
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import android.os.Parcelable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.rememberCoroutineScope
@@ -229,7 +230,7 @@ private fun ConfigMainScreen(
     val lifecycleOwner = LocalLifecycleOwner.current
     val scrollState = rememberScrollState()
     var showAppSelector by remember { mutableStateOf(false) }
-    var installedApps by remember { mutableStateOf<List<AppInfo>>(emptyList()) }
+    var installedApps by remember { mutableStateOf(getCachedInstalledApps(context).orEmpty()) }
     var isLoadingApps by remember { mutableStateOf(false) }
     val apiPref = remember { context.getSharedPreferences("api", Context.MODE_PRIVATE) }
     val usesVirtualDisplay by SharedState.usesVirtualDisplay.collectAsStateWithLifecycle()
@@ -400,11 +401,24 @@ private fun ConfigMainScreen(
                 showAppSelector = true
                 clickVibrate(vibrator)
             }
+            LaunchedEffect(Unit) {
+                withFrameNanos { }
+                val appContext = context.applicationContext
+                Looper.myQueue().addIdleHandler {
+                    preloadAppsInBackground(appContext, includeAiApps = false)
+                    false
+                }
+            }
             LaunchedEffect(showAppSelector) {
-                if (showAppSelector && installedApps.isEmpty()) {
-                    isLoadingApps = true
-                    installedApps = withContext(Dispatchers.IO) { getInstalledApps(context) }
-                    isLoadingApps = false
+                if (showAppSelector) {
+                    val cached = getCachedInstalledApps(context)
+                    if (cached != null) {
+                        installedApps = cached
+                    } else {
+                        isLoadingApps = installedApps.isEmpty()
+                        installedApps = getInstalledApps(context)
+                        isLoadingApps = false
+                    }
                 }
             }
             if (showAppSelector) {

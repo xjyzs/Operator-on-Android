@@ -8,11 +8,16 @@ import android.content.res.Configuration
 import android.os.Build
 import androidx.core.net.toUri
 import com.xjyzs.operator.R
+import com.xjyzs.operator.utils.ensurePackageMonitorRegistered
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 
 fun getDefaultLauncherPackage(context: Context): String? {
     val intent = Intent(Intent.ACTION_MAIN).apply {
@@ -30,12 +35,20 @@ fun getDefaultLauncherPackage(context: Context): String? {
     return resolveInfo?.activityInfo?.packageName
 }
 
-private val APP_PACKAGES = linkedMapOf<String, String>()
-private val PACKAGES_APP = linkedMapOf<String, String>()
-private val PRIORITY_MAP = linkedMapOf<String, String>()
+private val APP_PACKAGES = ConcurrentHashMap<String, String>()
+private val PACKAGES_APP = ConcurrentHashMap<String, String>()
+private val PRIORITY_MAP = ConcurrentHashMap<String, String>()
 private val appsInitMutex = Mutex()
+
 @Volatile
 private var appsInitialized = false
+
+@Volatile
+private var initializedLocaleTag: String? = null
+
+private data class ResolvedAppEntry(
+    val packageName: String, val systemLabel: String, val englishLabel: String?
+)
 
 private val APP_PACKAGES_SPECIAL = linkedMapOf(
     "Settings" to "com.android.settings",
@@ -94,15 +107,22 @@ fun updatePriorityMapping(packageName: String, appName: String) {
     registerAppPackage(appName, packageName)
 }
 
-fun pkgExist(packageName: String): Boolean{
-    return packageName in PACKAGES_APP
+fun pkgExist(packageName: String): Boolean {
+    return PACKAGES_APP.containsKey(packageName)
+}
+
+fun invalidateAppsCache() {
+    appsInitialized = false
 }
 
 suspend fun ensureAppsInit(context: Context) {
-    if (appsInitialized) return
+    val localeTag = currentLocaleTag(context)
+    if (appsInitialized && initializedLocaleTag == localeTag) return
     appsInitMutex.withLock {
-        if (!appsInitialized) {
+        val lockedLocaleTag = currentLocaleTag(context)
+        if (!appsInitialized || initializedLocaleTag != lockedLocaleTag) {
             init(context)
+            initializedLocaleTag = lockedLocaleTag
             appsInitialized = true
         }
     }
@@ -110,15 +130,29 @@ suspend fun ensureAppsInit(context: Context) {
 
 suspend fun init(context: Context) {
     withContext(Dispatchers.IO) {
-        val pm = context.packageManager
-        val isEnglish = isEnglishLocale(context)
+        val appContext = context.applicationContext
+        ensurePackageMonitorRegistered(appContext)
+        val pm = appContext.packageManager
+        val isEnglish = isEnglishLocale(appContext)
+        val enConfig = if (!isEnglish) {
+            Configuration(appContext.resources.configuration).apply {
+                setLocale(Locale.US)
+            }
+        } else null
 
-        APP_PACKAGES.clear()
-        PACKAGES_APP.clear()
+        val newAppPackages = LinkedHashMap<String, String>(256)
+        val newPackagesApp = LinkedHashMap<String, String>(256)
+
+        fun registerInto(map: MutableMap<String, String>, appName: String, packageName: String) {
+            val key = normalizeKey(appName)
+            if (key.isNotEmpty()) {
+                map[key] = packageName
+            }
+        }
 
         APP_PACKAGES_SPECIAL.forEach { (appName, packageName) ->
-            PACKAGES_APP.putIfAbsent(packageName, appName)
-            registerAppPackage(appName, packageName)
+            newPackagesApp.putIfAbsent(packageName, appName)
+            registerInto(newAppPackages, appName, packageName)
         }
 
         val installedApps = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -127,7 +161,7 @@ suspend fun init(context: Context) {
             pm.getInstalledApplications(0)
         }
 
-        if (installedApps.size < 5) {
+        val resolvedEntries: List<ResolvedAppEntry> = if (installedApps.size < 5) {
             val launcherIntent = Intent(Intent.ACTION_MAIN).apply {
                 addCategory(Intent.CATEGORY_LAUNCHER)
             }
@@ -140,53 +174,98 @@ suspend fun init(context: Context) {
                 pm.queryIntentActivities(launcherIntent, PackageManager.MATCH_ALL)
             }
 
-            for (resolveInfo in launcherApps) {
-                val activityInfo = resolveInfo.activityInfo ?: continue
-                val packageName = activityInfo.packageName
-                val systemLabel = resolveInfo.loadLabel(pm).toString()
-                if (systemLabel.isNotBlank()) {
-                    PACKAGES_APP[packageName] = systemLabel
-                    registerAppPackage(systemLabel, packageName)
-                }
-
-                if (!isEnglish) {
-                    val labelRes = when {
-                        resolveInfo.nonLocalizedLabel != null -> 0
-                        resolveInfo.labelRes != 0 -> resolveInfo.labelRes
-                        activityInfo.nonLocalizedLabel != null -> 0
-                        activityInfo.labelRes != 0 -> activityInfo.labelRes
-                        activityInfo.applicationInfo.nonLocalizedLabel != null -> 0
-                        else -> activityInfo.applicationInfo.labelRes
-                    }
-                    getEnglishLabel(context, pm, activityInfo.applicationInfo, labelRes)?.let {
-                        registerAppPackage(it, packageName)
-                    }
+            if (launcherApps.isEmpty()) {
+                emptyList()
+            } else {
+                val chunkSize = ((launcherApps.size + 3) / 4).coerceAtLeast(16)
+                coroutineScope {
+                    launcherApps.chunked(chunkSize).map { chunk ->
+                        async(Dispatchers.IO) {
+                            chunk.mapNotNull { resolveInfo ->
+                                val activityInfo =
+                                    resolveInfo.activityInfo ?: return@mapNotNull null
+                                val packageName = activityInfo.packageName
+                                val systemLabel = resolveInfo.loadLabel(pm).toString()
+                                val englishLabel = if (enConfig != null) {
+                                    val labelRes = when {
+                                        resolveInfo.nonLocalizedLabel != null -> 0
+                                        resolveInfo.labelRes != 0 -> resolveInfo.labelRes
+                                        activityInfo.nonLocalizedLabel != null -> 0
+                                        activityInfo.labelRes != 0 -> activityInfo.labelRes
+                                        activityInfo.applicationInfo.nonLocalizedLabel != null -> 0
+                                        else -> activityInfo.applicationInfo.labelRes
+                                    }
+                                    getEnglishLabel(
+                                        appContext,
+                                        pm,
+                                        activityInfo.applicationInfo,
+                                        labelRes,
+                                        enConfig
+                                    )
+                                } else null
+                                ResolvedAppEntry(packageName, systemLabel, englishLabel)
+                            }
+                        }
+                    }.awaitAll().flatten()
                 }
             }
         } else {
-            for (appInfo in installedApps) {
-                val packageName = appInfo.packageName
-                val systemLabel = appInfo.loadLabel(pm).toString()
-                if (systemLabel.isNotBlank()) {
-                    PACKAGES_APP[packageName] = systemLabel
-                    registerAppPackage(systemLabel, packageName)
+            val launcherIntent = Intent(Intent.ACTION_MAIN).apply {
+                addCategory(Intent.CATEGORY_LAUNCHER)
+            }
+            val launcherPackages = runCatching {
+                val infos = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    pm.queryIntentActivities(launcherIntent, PackageManager.ResolveInfoFlags.of(0L))
+                } else {
+                    pm.queryIntentActivities(launcherIntent, 0)
                 }
+                infos.mapNotNullTo(HashSet(infos.size)) { it.activityInfo?.packageName }
+            }.getOrDefault(emptySet())
 
-                if (!isEnglish && appInfo.nonLocalizedLabel == null) {
-                    getEnglishLabel(context, pm, appInfo, appInfo.labelRes)?.let {
-                        registerAppPackage(it, packageName)
+            val chunkSize = ((installedApps.size + 3) / 4).coerceAtLeast(32)
+            coroutineScope {
+                installedApps.chunked(chunkSize).map { chunk ->
+                    async(Dispatchers.IO) {
+                        chunk.map { appInfo ->
+                            val packageName = appInfo.packageName
+                            val systemLabel = appInfo.loadLabel(pm).toString()
+                            val needEnglish =
+                                enConfig != null && appInfo.nonLocalizedLabel == null && appInfo.labelRes != 0 && (packageName in launcherPackages || (appInfo.flags and ApplicationInfo.FLAG_SYSTEM) == 0)
+                            val englishLabel = if (needEnglish) {
+                                getEnglishLabel(appContext, pm, appInfo, appInfo.labelRes, enConfig)
+                            } else null
+                            ResolvedAppEntry(packageName, systemLabel, englishLabel)
+                        }
                     }
-                }
+                }.awaitAll().flatten()
+            }
+        }
+
+        for (entry in resolvedEntries) {
+            if (entry.systemLabel.isNotBlank()) {
+                newPackagesApp[entry.packageName] = entry.systemLabel
+                registerInto(newAppPackages, entry.systemLabel, entry.packageName)
+            }
+            entry.englishLabel?.let {
+                registerInto(newAppPackages, it, entry.packageName)
             }
         }
 
         PRIORITY_MAP.forEach { (packageName, appName) ->
-            registerAppPackage(appName, packageName)
+            registerInto(newAppPackages, appName, packageName)
         }
 
-        val browserPkg = getDefaultBrowserPackage(context) ?: "com.android.browser"
-        updatePriorityMapping(browserPkg, context.getString(R.string.system_browser))
-        updatePriorityMapping(browserPkg, context.getString(R.string.browser))
+        APP_PACKAGES.keys.retainAll(newAppPackages.keys)
+        APP_PACKAGES.putAll(newAppPackages)
+        PACKAGES_APP.keys.retainAll(newPackagesApp.keys)
+        PACKAGES_APP.putAll(newPackagesApp)
+
+        val browserPkg = getDefaultBrowserPackage(appContext) ?: "com.android.browser"
+        updatePriorityMapping(browserPkg, appContext.getString(R.string.system_browser))
+        updatePriorityMapping(browserPkg, appContext.getString(R.string.browser))
+        updatePriorityMapping(browserPkg, "Browser")
+        updatePriorityMapping(browserPkg, "System Browser")
+        initializedLocaleTag = currentLocaleTag(appContext)
         appsInitialized = true
     }
 }
@@ -199,9 +278,17 @@ private fun registerAppPackage(appName: String, packageName: String) {
 }
 
 private fun normalizeKey(appName: String): String {
-    return appName.trim()
-        .lowercase(Locale.US)
-        .replace(Regex("[\\s-]+"), "")
+    return appName.trim().lowercase(Locale.US).replace(Regex("[\\s-]+"), "")
+}
+
+private fun currentLocaleTag(context: Context): String {
+    val locale = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+        val locales = context.resources.configuration.locales
+        if (!locales.isEmpty) locales[0] else Locale.getDefault()
+    } else {
+        context.resources.configuration.locale
+    }
+    return locale.toLanguageTag()
 }
 
 private fun isEnglishLocale(context: Context): Boolean {
@@ -218,19 +305,16 @@ private fun getEnglishLabel(
     context: Context,
     pm: PackageManager,
     appInfo: ApplicationInfo,
-    labelRes: Int
+    labelRes: Int,
+    enConfig: Configuration
 ): String? {
     if (labelRes == 0) return null
     return try {
-        val enConfig = Configuration(context.resources.configuration).apply {
-            setLocale(Locale.US)
-        }
         val enResources = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             pm.getResourcesForApplication(appInfo, enConfig)
         } else {
             context.createPackageContext(appInfo.packageName, 0)
-                .createConfigurationContext(enConfig)
-                .resources
+                .createConfigurationContext(enConfig).resources
         }
         enResources.getString(labelRes).takeIf { it.isNotBlank() }
     } catch (_: Exception) {
