@@ -14,7 +14,6 @@ import com.xjyzs.operator.RemoteBridge
 import com.xjyzs.operator.utils.data.ChatMessage
 import com.xjyzs.operator.utils.data.ChatRepository
 import com.xjyzs.operator.utils.data.DisplayMetricsStore
-import com.xjyzs.operator.utils.data.ImageMarker
 import com.xjyzs.operator.utils.data.ModelConfigRepository
 import com.xjyzs.operator.utils.data.Role
 import com.xjyzs.operator.utils.data.SharedState
@@ -25,7 +24,6 @@ import com.xjyzs.operator.utils.execute.ActionFeedback
 import com.xjyzs.operator.utils.execute.AgentTools
 import com.xjyzs.operator.utils.execute.CPUFreq
 import com.xjyzs.operator.utils.execute.MIN_DELAY_TIME_MILLISECOND
-import com.xjyzs.operator.utils.execute.SHORT_DELAY_TIME_MILLISECOND
 import com.xjyzs.operator.utils.execute.ShellExecutor
 import com.xjyzs.operator.utils.execute.back
 import com.xjyzs.operator.utils.execute.doubleTap
@@ -74,7 +72,6 @@ import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
-import kotlin.math.abs
 import kotlin.time.Duration.Companion.milliseconds
 
 enum class RunningState { STOP, RUNNING, TAKE_OVER, CONNECTING }

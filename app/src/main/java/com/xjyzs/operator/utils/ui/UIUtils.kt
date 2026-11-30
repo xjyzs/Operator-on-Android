@@ -74,6 +74,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.core.content.edit
 import androidx.core.graphics.createBitmap
+import com.google.gson.JsonParser
 import com.xjyzs.operator.R
 import com.xjyzs.operator.utils.AgentController
 import com.xjyzs.operator.utils.AppInfo
@@ -90,6 +91,7 @@ import com.xjyzs.operator.utils.data.SharedState
 import com.xjyzs.operator.utils.data.SharedState.ime
 import com.xjyzs.operator.utils.data.ToolCall
 import com.xjyzs.operator.utils.execute.ShellExecutor
+import com.xjyzs.operator.utils.restoreImeOnLaunch
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -123,6 +125,7 @@ fun setVirtualDisplayEnabled(enabled: Boolean, context: Context) {
                 InputControlUtils.releaseVirtualDisplay()
             }
         }
+        restoreImeOnLaunch()
     }
 }
 
@@ -138,12 +141,6 @@ suspend fun mainButtonAction(
         RunningState.STOP, RunningState.TAKE_OVER -> {
             if (text.isBlank() && AgentController.runningState.value == RunningState.STOP) return
             clearInputFocusAndAwait()
-            if (AgentController.runningState.value == RunningState.STOP) {
-                withContext(Dispatchers.IO) {
-                    ime =
-                        suInstance.execute("settings get secure default_input_method").stdout.trim()
-                }
-            }
             if (SharedState._usesVirtualDisplay.value && InputControlUtils.displayId == -1) {
                 withContext(Dispatchers.IO) {
                     InputControlUtils.init(context.applicationContext)
@@ -407,6 +404,14 @@ fun AssistantReasoningItem(text: String, isMainScreen: Boolean = false) {
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun ToolCallItem(call: ToolCall, result: String?, isMainScreen: Boolean = false) {
+    if (call.name == "finish" || call.name == "take_over") {
+        val args = runCatching { JsonParser.parseString(call.arguments).asJsonObject }.getOrNull()
+        val message = args?.get("message")?.asString
+        if (message != null) {
+            Text(message)
+            return
+        }
+    }
     var expanded by remember { mutableStateOf(false) }
     val isError = result?.startsWith("error") == true
     val fontColor =
@@ -517,7 +522,13 @@ fun AppSelectorDialog(
                             filteredApps,
                             key = { it.packageName }) { app ->
                             val isIgnored =
-                                remember(app.packageName) { mutableStateOf(SharedState.isIgnoreAppLayout(app.packageName)) }
+                                remember(app.packageName) {
+                                    mutableStateOf(
+                                        SharedState.isIgnoreAppLayout(
+                                            app.packageName
+                                        )
+                                    )
+                                }
 
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,

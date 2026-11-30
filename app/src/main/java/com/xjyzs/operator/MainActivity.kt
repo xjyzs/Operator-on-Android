@@ -154,6 +154,7 @@ import com.xjyzs.operator.utils.execute.ShellType
 import com.xjyzs.operator.utils.getCachedInstalledApps
 import com.xjyzs.operator.utils.getInstalledApps
 import com.xjyzs.operator.utils.preloadAppsInBackground
+import com.xjyzs.operator.utils.restoreImeOnLaunch
 import com.xjyzs.operator.utils.ui.AppSelectorDialog
 import com.xjyzs.operator.utils.ui.ChatAutoScrollEffect
 import com.xjyzs.operator.utils.ui.ChatAutoScrollState
@@ -272,6 +273,12 @@ fun MainUI() {
         Looper.myQueue().addIdleHandler {
             preloadAppsInBackground(appContext, includeAiApps = true)
             false
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        withContext(Dispatchers.IO) {
+            restoreImeOnLaunch()
         }
     }
 

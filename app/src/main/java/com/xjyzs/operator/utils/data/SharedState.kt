@@ -10,7 +10,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.core.content.edit
 import com.xjyzs.operator.utils.execute.BitmapEditor
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -35,7 +34,7 @@ object SharedState {
     // 其他
     lateinit var appContext: Context
 
-    val imeLst =  mutableStateListOf<String>()
+    val imeLst = mutableStateListOf<String>()
 
     @Volatile
     var overlay: OverlayController? = null
@@ -148,10 +147,7 @@ internal fun annotateImageWithMarker(dataUrl: String, marker: ImageMarker): Stri
             )
 
             is ImageMarker.Tap -> BitmapEditor.drawTapReticle(
-                canvas = canvas,
-                cx = marker.x * kWidth,
-                cy = marker.y * kHeight,
-                pxPerDp = pxPerDp
+                canvas = canvas, cx = marker.x * kWidth, cy = marker.y * kHeight, pxPerDp = pxPerDp
             )
         }
         val bos = ByteArrayOutputStream(bytes.size)
