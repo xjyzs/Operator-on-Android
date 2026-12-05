@@ -30,6 +30,13 @@ sealed interface ImageMarker {
 }
 
 @Immutable
+data class InlineImageItem(
+    val dataUrl: String,
+    val marker: ImageMarker? = null,
+    val drawRuler: Boolean = false
+)
+
+@Immutable
 data class ChatMessage(
     val id: Long = 0,
     val parentId: Long = 0,
@@ -37,8 +44,7 @@ data class ChatMessage(
     val text: String = "",
     val reasoningContent: String? = null,
     val accessibilityReadable: Boolean? = null,
-    val inlineImage: String? = null,
-    val imageMarker: ImageMarker? = null,
+    val inlineImages: List<InlineImageItem> = emptyList(),
     val toolCalls: List<ToolCall> = emptyList(),
     val toolCallId: String? = null,
     val status: Status = Status.DONE,
@@ -81,8 +87,7 @@ fun MessageEntity.toModel() = ChatMessage(
     text = text,
     reasoningContent = reasoningContent,
     accessibilityReadable = accessibilityReadable,
-    inlineImage = null,
-    imageMarker = null,
+    inlineImages = emptyList(),
     toolCalls = toolCallsJson?.let { sharedGson.fromJson(it, Array<ToolCall>::class.java).toList() }
         ?: emptyList(),
     toolCallId = toolCallId,
@@ -104,9 +109,6 @@ interface MessageDao {
     @Query("DELETE FROM messages WHERE id = :id")
     suspend fun delete(id: Long)
 
-    @Query("SELECT * FROM messages WHERE sessionId = :sid ORDER BY id DESC")
-    suspend fun latest(sid: Long): List<MessageEntity>
-
     @Query("SELECT * FROM messages WHERE sessionId = :sid ORDER BY id ASC")
     suspend fun allInSession(sid: Long): List<MessageEntity>
 
@@ -121,9 +123,6 @@ interface MessageDao {
 
     @Query("SELECT DISTINCT sessionId FROM messages ORDER BY sessionId DESC")
     suspend fun allSessionIds(): List<Long>
-
-    @Query("SELECT * FROM messages WHERE sessionId = :sid AND role = 'USER' ORDER BY id ASC LIMIT 1")
-    suspend fun firstUserMessage(sid: Long): MessageEntity?
 
     @Query(
         "SELECT m.sessionId, m.text FROM messages m " + "INNER JOIN (SELECT sessionId, MIN(id) AS minId FROM messages WHERE role = 'USER' GROUP BY sessionId) f " + "ON m.sessionId = f.sessionId AND m.id = f.minId"

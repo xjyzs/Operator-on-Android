@@ -37,48 +37,89 @@ internal fun calcThumbWidth(origW: Int, dpi: Int): Int {
 
 object ActionFeedback {
     private val deadTaps = ArrayList<ImageMarker.Tap>()
-    private val deadDirs = LinkedHashSet<Char>()
+    private val deadDirs = LinkedHashSet<String>()
+    private var prevThumb: Thumb? = null
+
+    private val ALL_SWIPE_DIRS = listOf("up", "down", "left", "right")
 
     /** 新任务/切换或清空会话时调用 */
     fun reset() {
-        deadTaps.clear(); deadDirs.clear()
+        deadTaps.clear(); deadDirs.clear(); prevThumb = null
     }
 
+    internal fun decodeThumbnail(dataUrl: String?): Thumb? {
+        if (dataUrl.isNullOrEmpty()) return null
+        return decodeThumb(dataUrl)
+    }
+
+    internal fun hasVisualChange(before: Thumb?, afterDataUrl: String?): Boolean {
+        if (before == null) return true
+        if (afterDataUrl.isNullOrEmpty()) return false
+        val after = decodeThumb(afterDataUrl) ?: return false
+        val d = diff(before, after) ?: return true
+        return d.changed > NOISE_BLOCKS
+    }
+
+    suspend fun hasScreenChanged(beforeDataUrl: String?, afterDataUrl: String?): Boolean =
+        withContext(Dispatchers.Default) {
+            if (beforeDataUrl.isNullOrEmpty() || afterDataUrl.isNullOrEmpty()) return@withContext true
+            val before = decodeThumb(beforeDataUrl) ?: return@withContext true
+            hasVisualChange(before, afterDataUrl)
+        }
+
     suspend fun analyze(
-        prevDataUrl: String?, curDataUrl: String?, marker: ImageMarker?
+        curDataUrl: String?, marker: ImageMarker?
     ): String = withContext(Dispatchers.Default) {
-        if (prevDataUrl == null || curDataUrl == null || marker == null) return@withContext ""
-        val p = decodeThumb(prevDataUrl) ?: return@withContext ""
-        val cur = decodeThumb(curDataUrl) ?: return@withContext ""
+        if (curDataUrl == null) {
+            prevThumb = null
+            return@withContext ""
+        }
+        val cur = decodeThumb(curDataUrl)
+        val p = prevThumb
+        prevThumb = cur
+        if (p == null || cur == null || marker == null) return@withContext ""
         analyzeThumbs(p, cur, marker)
     }
 
     internal fun analyzeThumbs(p: Thumb, cur: Thumb, marker: ImageMarker): String {
-        val d = diff(p, cur) ?: return "" // 分辨率或方向改变
+        val d = diff(p, cur) ?: return "" // 分辨率 / 方向变化
 
         val dead = d.changed <= NOISE_BLOCKS
         val pct = d.changed * 100f / d.total
-        val region = d.box?.let { "(${it[0]},${it[1]})-(${it[2]},${it[3]})" }.orEmpty()
 
         return when (marker) {
-            is ImageMarker.Tap -> {
-                if (dead) {
-                    deadTaps.add(marker)
-                    val n = deadTaps.count { near(it, marker) }
-                    buildString {
-                        append("warning:点击(${marker.x.roundToInt()},${marker.y.roundToInt()})后画面无变化,请根据准星偏移重新定位\n")
-                        if (n >= 2) append("warning:相近位置已连续${n}次点击无效\n")
-                    }
-                } else {
-                    deadTaps.clear()
-                    deadDirs.clear()
-                    if (pct > 10f) return ""
-                    String.format(Locale.US, "画面变化%.1f%%，变化区域%s\n", pct, region)
-                }
-            }
-
+            is ImageMarker.Tap -> tapFeedback(marker, dead, pct, d.box, cur.w, cur.h)
             is ImageMarker.Swipe -> swipeFeedback(p, cur, marker, dead)
         }
+    }
+
+    private fun tapFeedback(
+        t: ImageMarker.Tap, dead: Boolean, pct: Float, box: IntArray?, thumbW: Int, thumbH: Int
+    ): String {
+        val x = t.x.roundToInt()
+        val y = t.y.roundToInt()
+        if (dead) {
+            deadTaps.add(t)
+            val attempts = deadTaps.count { near(it, t) }
+            return if (attempts >= 2) {
+                "No visual change after tapping ($x, $y) ($attempts consecutive attempts here). This element is likely non-interactive or already active—try another control or action.\n"
+            } else {
+                "No visual change after tapping ($x, $y). Verify crosshair alignment, wait if loading, or try a different element.\n"
+            }
+        }
+
+        deadTaps.clear()
+        deadDirs.clear()
+        if (pct > 10f) return ""
+
+        val region = box?.let { b ->
+            val x1 = (b[0] * 999f / thumbW).roundToInt().coerceIn(0, 999)
+            val y1 = (b[1] * 999f / thumbH).roundToInt().coerceIn(0, 999)
+            val x2 = (b[2] * 999f / thumbW).roundToInt().coerceIn(0, 999)
+            val y2 = (b[3] * 999f / thumbH).roundToInt().coerceIn(0, 999)
+            " at [$x1, $y1, $x2, $y2]"
+        }.orEmpty()
+        return String.format(Locale.US, "Subtle screen change (%.1f%%)%s.\n", pct, region)
     }
 
     private fun swipeFeedback(
@@ -87,35 +128,75 @@ object ActionFeedback {
         val dx = s.x2 - s.x1
         val dy = s.y2 - s.y1
         val vertical = abs(dy) >= abs(dx)
-        val dir = if (vertical) (if (dy < 0) '上' else '下') else (if (dx < 0) '左' else '右')
+        val dir =
+            if (vertical) (if (dy < 0) "up" else "down") else (if (dx < 0) "left" else "right")
         val axisLen = if (vertical) a.h else a.w
         val dist = if (vertical) abs(dy) else abs(dx)
         val expectedPx = (dist * axisLen / 999f).roundToInt()
         val expectedPct = dist / 9.99f
-
-        fun untried() = "上下左右".filter { it !in deadDirs }
+        if (expectedPct < 1f) return ""
 
         if (dead) {
             deadDirs.add(dir)
-            return "warning:${dir}滑后画面无变化,未尝试方向:${untried()};也可在其他区域滑动\n"
+            val untried = ALL_SWIPE_DIRS.filter { it !in deadDirs }
+            return if (untried.isNotEmpty()) {
+                "No screen change after swiping $dir (untried: ${untried.joinToString(", ")}). " + "Ensure the gesture starts inside a scrollable container or try another direction.\n"
+            } else {
+                "No screen change after swiping $dir (all 4 directions tried). " + "The area around (${s.x1.roundToInt()}, ${s.y1.roundToInt()}) may not be scrollable.\n"
+            }
         }
+
         val expectedSign = if (vertical) (if (dy < 0) -1 else 1) else (if (dx < 0) -1 else 1)
         val shift = abs(estimateShift(a, b, vertical, expectedPx, expectedSign))
         if (shift == 0) {
             deadTaps.clear()
-            return "" // 画面变化，不是平移
+            deadDirs.clear()
+            return ""
         }
+
         val movedPct = shift * 100f / axisLen
-        return if (abs(expectedPct - movedPct) < expectedPct * 0.1f) ""
-        else {
-            val successful = movedPct > expectedPct * 0.3f
-            if (successful) {
+        val ratio = movedPct / expectedPct
+
+        return when {
+            // 一般滚动
+            ratio in 0.45f..1.4f -> {
                 deadDirs.clear()
                 deadTaps.clear()
-            } else deadDirs.add(dir)
-            String.format(
-                Locale.US, "warning:内容仅平移%.0f%%(滑动%.0f%%)\n", movedPct, expectedPct
-            )
+                ""
+            }
+            // 快速滚动
+            ratio > 1.4f -> {
+                deadDirs.clear()
+                deadTaps.clear()
+                String.format(
+                    Locale.US,
+                    "Content scrolled %.0f%% (exceeded %.0f%% drag due to fling inertia); pass a larger duration for finer control.\n",
+                    movedPct,
+                    expectedPct
+                )
+            }
+            // 只滚动一部分
+            ratio >= 0.2f -> {
+                deadDirs.clear()
+                deadTaps.clear()
+                String.format(
+                    Locale.US,
+                    "Content scrolled %.0f%% (of %.0f%% drag); swipe further if more items remain.\n",
+                    movedPct,
+                    expectedPct
+                )
+            }
+            // 到边界
+            else -> {
+                deadDirs.add(dir)
+                String.format(
+                    Locale.US,
+                    "Content barely moved (%.0f%% of %.0f%% drag) after swiping %s—likely reached the scroll boundary.\n",
+                    movedPct,
+                    expectedPct,
+                    dir
+                )
+            }
         }
     }
 
@@ -196,7 +277,7 @@ object ActionFeedback {
         val maxD = minOf(expected * 3 / 2 + 2, (len * 3) / 4)
         if (maxD <= 0) return 0
 
-        val y0 = h.coerceIn(1, h - 3)
+        val y0 = (h * 0.05f).roundToInt().coerceIn(1, h - 3)
         val nPx = w * h
 
         val rawAct = BooleanArray(nPx)
@@ -515,7 +596,7 @@ object ActionFeedback {
         val xEnd = w - 1
 
         for (d in 1..maxD) {
-            val ys = if (vertical) y0 else y0
+            val ys = y0
             val ye = if (vertical) yEnd - d else yEnd
             val xs = 1
             val xLimit = if (vertical) xEnd else xEnd - d

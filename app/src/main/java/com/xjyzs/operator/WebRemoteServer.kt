@@ -120,9 +120,10 @@ object WebRemoteServer {
 
     private fun handleCommand(text: String) {
         try {
-            when (JSONObject(text).getString("type")) {
+            val json = JSONObject(text)
+            when (json.getString("type")) {
                 "send" -> RemoteBridge.commands.tryEmit(
-                    RemoteCommand.Send(JSONObject(text).optString("text", ""))
+                    RemoteCommand.Send(json.optString("text", ""))
                 )
 
                 "stop" -> RemoteBridge.commands.tryEmit(RemoteCommand.Stop)

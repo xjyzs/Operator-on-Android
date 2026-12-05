@@ -2,7 +2,6 @@ package com.xjyzs.operator.ui
 
 import android.content.Context
 import android.os.Build
-import android.os.Vibrator
 import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
@@ -52,6 +51,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.TextFieldValue
 import com.xjyzs.operator.utils.data.DisplayMetricsStore
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.xjyzs.operator.FloatingWindowService
@@ -59,6 +59,7 @@ import com.xjyzs.operator.R
 import com.xjyzs.operator.utils.AgentController
 import com.xjyzs.operator.utils.RunningState
 import com.xjyzs.operator.utils.clickVibrate
+import com.xjyzs.operator.utils.getVibrator
 import com.xjyzs.operator.utils.data.ChatRepository
 import com.xjyzs.operator.utils.execute.ShellExecutor
 import com.xjyzs.operator.utils.ui.OverlayMessageItem
@@ -68,6 +69,7 @@ import kotlin.math.abs
 import kotlin.time.Duration.Companion.milliseconds
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+import android.view.WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
 import com.xjyzs.operator.RemoteBridge
 import com.xjyzs.operator.RemoteCommand
 import com.xjyzs.operator.utils.data.Role
@@ -82,13 +84,11 @@ fun FloatingPanel(
     val context = LocalContext.current
     val configuration = LocalConfiguration.current
     val coroutineScope = rememberCoroutineScope()
-    val vibrator = context.getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
+    val vibrator = remember { getVibrator(context) }
     val isMinimized = remember { mutableStateOf(true) }
     val offsetX = remember { Animatable(layoutParams.x.toFloat()) }
     val offsetY = remember { Animatable(layoutParams.y.toFloat()) }
     val density = LocalDensity.current
-    val windowManager = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
-    val resources = context.resources
     val suInstance = ShellExecutor.getInstance()
     val messages by ChatRepository.messages.collectAsState()
     val visibleMessages = remember(messages) { messages.filter { it.role != Role.TOOL } }
@@ -97,16 +97,26 @@ fun FloatingPanel(
     val currentSessionId by ChatRepository.currentSessionIdState.collectAsState()
     val runningState by AgentController.runningState.collectAsState()
     var textValue by remember { mutableStateOf(TextFieldValue()) }
-    val statusBarHeight = remember {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            val insets =
-                windowManager.currentWindowMetrics.windowInsets.getInsetsIgnoringVisibility(
-                    WindowInsets.Type.statusBars()
-                )
-            insets.top
-        } else {
-            val resourceId = resources.getIdentifier("status_bar_height", "dimen", "android")
-            if (resourceId > 0) resources.getDimensionPixelSize(resourceId) else 0
+    val statusBarHeight = remember { getStatusBarHeight(context, mWindowManager) }
+
+    fun safeUpdateLayout() {
+        try {
+            mWindowManager.updateViewLayout(mFloatingView, layoutParams)
+        } catch (_: Exception) {
+        }
+    }
+
+    fun dragPanelBy(dragAmount: Offset) {
+        coroutineScope.launch {
+            offsetX.snapTo(offsetX.value + dragAmount.x)
+            val boundMaxY =
+                (DisplayMetricsStore.currentHeight - mFloatingView.height).coerceAtLeast(0)
+                    .toFloat()
+            val newY = (offsetY.value - dragAmount.y).coerceIn(0f, boundMaxY)
+            offsetY.snapTo(newY)
+            layoutParams.x = offsetX.value.toInt()
+            layoutParams.y = offsetY.value.toInt()
+            safeUpdateLayout()
         }
     }
 
@@ -212,18 +222,7 @@ fun FloatingPanel(
                             onDragEnd = { coroutineScope.launch { checkBoundsAndSnap() } },
                             onDragCancel = { coroutineScope.launch { checkBoundsAndSnap() } }) { change, dragAmount ->
                             change.consume()
-                            coroutineScope.launch {
-                                offsetX.snapTo(offsetX.value + dragAmount.x)
-                                val boundMaxY =
-                                    (DisplayMetricsStore.currentHeight - mFloatingView.height).coerceAtLeast(
-                                        0
-                                    ).toFloat()
-                                val newY = (offsetY.value - dragAmount.y).coerceIn(0f, boundMaxY)
-                                offsetY.snapTo(newY)
-                                layoutParams.x = offsetX.value.toInt()
-                                layoutParams.y = offsetY.value.toInt()
-                                mWindowManager.updateViewLayout(mFloatingView, layoutParams)
-                            }
+                            dragPanelBy(dragAmount)
                         }
                     }
                     .clickable {
@@ -295,9 +294,7 @@ fun FloatingPanel(
                                     toolResults = toolResults,
                                     branchInfo = branchInfoMap[msg.id],
                                     onSwitchBranch = { msgId, delta ->
-                                        if (AgentController.runningState.value != RunningState.RUNNING &&
-                                            AgentController.runningState.value != RunningState.CONNECTING
-                                        ) {
+                                        if (AgentController.runningState.value != RunningState.RUNNING && AgentController.runningState.value != RunningState.CONNECTING) {
                                             if (AgentController.runningState.value == RunningState.TAKE_OVER) {
                                                 AgentController.stop()
                                             }
@@ -330,6 +327,9 @@ fun FloatingPanel(
                         ) {
                             val onSurface = MaterialTheme.colorScheme.onSurface
                             val view = LocalView.current
+                            val imm = remember {
+                                context.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
+                            }
                             BasicTextField(
                                 value = textValue,
                                 onValueChange = { textValue = it },
@@ -342,39 +342,23 @@ fun FloatingPanel(
                                         if (state.isFocused) {
                                             service?.isWindowFocusable = true
                                             layoutParams.flags =
-                                                (layoutParams.flags and FLAG_NOT_FOCUSABLE.inv()) or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
+                                                (layoutParams.flags and FLAG_NOT_FOCUSABLE.inv() and FLAG_NOT_TOUCHABLE.inv()) or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
                                             layoutParams.softInputMode =
                                                 WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE or WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
-                                            try {
-                                                mWindowManager.updateViewLayout(
-                                                    mFloatingView, layoutParams
-                                                )
-                                            } catch (_: Exception) {
-                                            }
+                                            safeUpdateLayout()
                                             view.postDelayed({
-                                                val imm =
-                                                    context.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
                                                 imm.showSoftInput(
                                                     view, InputMethodManager.SHOW_IMPLICIT
                                                 )
                                             }, 100)
                                         } else {
                                             service?.isWindowFocusable = false
-                                            val imm =
-                                                context.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
-                                            imm.hideSoftInputFromWindow(
-                                                view.windowToken, 0
-                                            )
+                                            imm.hideSoftInputFromWindow(view.windowToken, 0)
                                             layoutParams.flags =
                                                 layoutParams.flags or FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
                                             layoutParams.softInputMode =
                                                 WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN
-                                            try {
-                                                mWindowManager.updateViewLayout(
-                                                    mFloatingView, layoutParams
-                                                )
-                                            } catch (_: Exception) {
-                                            }
+                                            safeUpdateLayout()
                                         }
                                     },
                                 textStyle = TextStyle(
@@ -412,10 +396,10 @@ fun FloatingPanel(
                                         handleMainButton()
                                     }, contentAlignment = Alignment.Center
                             ) {
-                                val actionDesc = when (runningState) {
-                                    RunningState.STOP -> context.getString(R.string.send)
-                                    RunningState.RUNNING -> context.getString(R.string.stop)
-                                    else -> context.getString(R.string.stop)
+                                val actionDesc = if (runningState == RunningState.STOP) {
+                                    context.getString(R.string.send)
+                                } else {
+                                    context.getString(R.string.stop)
                                 }
                                 val icon = when (runningState) {
                                     RunningState.STOP -> Icons.Default.ArrowUpward
@@ -460,11 +444,8 @@ fun FloatingPanel(
                                                 if (offsetX.value > 0) boundMaxX else -boundMaxX
                                             offsetX.snapTo(targetX)
                                             layoutParams.x = targetX.toInt()
-                                            layoutParams.width =
-                                                with(density) { 56.dp.toPx() }.toInt()
-                                            mWindowManager.updateViewLayout(
-                                                mFloatingView, layoutParams
-                                            )
+                                            layoutParams.width = ww.toInt()
+                                            safeUpdateLayout()
                                             checkBoundsAndSnap()
                                         }
                                     } else {
@@ -475,19 +456,7 @@ fun FloatingPanel(
                                     coroutineScope.launch { checkBoundsAndSnap() }
                                 }) { change, dragAmount ->
                                     change.consume()
-                                    coroutineScope.launch {
-                                        offsetX.snapTo(offsetX.value + dragAmount.x)
-                                        val boundMaxY =
-                                            (DisplayMetricsStore.currentHeight - mFloatingView.height).coerceAtLeast(
-                                                0
-                                            ).toFloat()
-                                        val newY =
-                                            (offsetY.value - dragAmount.y).coerceIn(0f, boundMaxY)
-                                        offsetY.snapTo(newY)
-                                        layoutParams.x = offsetX.value.toInt()
-                                        layoutParams.y = offsetY.value.toInt()
-                                        mWindowManager.updateViewLayout(mFloatingView, layoutParams)
-                                    }
+                                    dragPanelBy(dragAmount)
                                 }
                             }, contentAlignment = Alignment.TopCenter
                     ) {
@@ -506,14 +475,23 @@ fun FloatingPanel(
     }
 }
 
+private fun getStatusBarHeight(context: Context, windowManager: WindowManager? = null): Int {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && windowManager != null) {
+        return windowManager.currentWindowMetrics.windowInsets.getInsetsIgnoringVisibility(
+            WindowInsets.Type.statusBars()
+        ).top
+    }
+    val resourceId = context.resources.getIdentifier("status_bar_height", "dimen", "android")
+    return if (resourceId > 0) context.resources.getDimensionPixelSize(resourceId) else 0
+}
+
 fun WindowManager.LayoutParams.applyFloatingPanelPosition(context: Context) {
     val metrics = context.resources.displayMetrics
     val density = metrics.density
     val sw = metrics.widthPixels.toFloat()
     val sh = metrics.heightPixels.toFloat()
     val iconSize = 56f * density
-    val resourceId = context.resources.getIdentifier("status_bar_height", "dimen", "android")
-    val statusBarHeight = if (resourceId > 0) context.resources.getDimensionPixelSize(resourceId).toFloat() else 0f
+    val statusBarHeight = getStatusBarHeight(context).toFloat()
     val boundX = ((sw - iconSize) / 2f).coerceAtLeast(0f)
     this.gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
     this.x = -(boundX + iconSize / 3f).toInt()

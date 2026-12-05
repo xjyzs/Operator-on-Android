@@ -641,18 +641,8 @@ fun ProviderEditScreen(
                                     RadioButton(
                                         selected = isActive, onClick = {
                                             clickVibrate(vibrator)
-                                            hasPersisted = true
-                                            val snapshot = ProviderConfig(
-                                                id = effectiveId,
-                                                name = name,
-                                                baseUrl = baseUrl,
-                                                apiKey = apiKey,
-                                                models = models
-                                            )
+                                            persistSnapshot(activateIfNone = true)
                                             scope.launch {
-                                                ModelConfigRepository.upsertProvider(
-                                                    snapshot, activateIfNone = true
-                                                )
                                                 ModelConfigRepository.setActiveModel(
                                                     effectiveId, model.id
                                                 )

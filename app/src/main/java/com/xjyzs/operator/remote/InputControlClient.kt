@@ -52,6 +52,18 @@ class InputControlClient private constructor(
     fun pasteShortcut(displayId: Int) =
         runCatching { service.pasteShortcut(displayId) }
 
+    fun pressKey(keyCode: Int, displayId: Int) =
+        runCatching { service.pressKey(keyCode, displayId) }
+
+    fun pressKeyCombo(keyCodes: IntArray, displayId: Int) =
+        runCatching { service.pressKeyCombo(keyCodes, displayId) }
+
+    fun getClipboardText(): String? =
+        runCatching { service.getClipboardText() }.getOrNull()
+
+    fun setClipboardText(text: String) =
+        runCatching { service.setClipboardText(text) }
+
     /**
      * 创建虚拟屏，成功返回 displayId（≥1），失败返回 -1。
      * Surface 通过 Binder 跨进程传递，remote 进程负责以此创建 VirtualDisplay。

@@ -48,16 +48,8 @@ private var cachedLocaleTag: String? = null
 
 private val iconCache = LruCache<String, ImageBitmap>(160)
 
-private fun currentAppUiLocaleTag(context: Context): String {
-    val locale = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-        val locales = context.resources.configuration.locales
-        if (!locales.isEmpty) locales[0] else Locale.getDefault()
-    } else {
-        @Suppress("DEPRECATION")
-        context.resources.configuration.locale
-    }
-    return locale.toLanguageTag()
-}
+private fun currentAppUiLocaleTag(context: Context): String =
+    context.currentPrimaryLocale().toLanguageTag()
 
 fun ensurePackageMonitorRegistered(context: Context) {
     if (!packageMonitorRegistered.compareAndSet(false, true)) return

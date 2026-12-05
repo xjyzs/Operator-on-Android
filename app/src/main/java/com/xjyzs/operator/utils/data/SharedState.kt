@@ -18,6 +18,7 @@ import java.io.ByteArrayOutputStream
 interface OverlayController {
     suspend fun <T> withHidden(block: suspend () -> T): T
     suspend fun <T> withTouchThroughEnabled(block: suspend () -> T): T
+    fun disableTouchThrough()
 }
 
 object SharedState {
@@ -59,6 +60,10 @@ object SharedState {
     suspend fun <T> withTouchThroughEnabled(block: suspend () -> T): T =
         overlay?.withTouchThroughEnabled(block) ?: block()
 
+    fun disableTouchThrough() {
+        overlay?.disableTouchThrough()
+    }
+
     fun isIgnoreAppLayout(packageName: String): Boolean {
         return appContext.getSharedPreferences("ignored_layout_apps", Context.MODE_PRIVATE)
             .getBoolean(packageName, false)
@@ -74,19 +79,24 @@ fun List<ChatMessage>.toApiMessages(system: String): List<Map<String, Any?>> {
     out += mapOf("role" to "system", "content" to system)
     for (m in this) when (m.role) {
         Role.USER -> {
-            val img = if (m.id in sendIds) {
-                val raw = m.inlineImage
-                if (raw != null && m.imageMarker != null) {
-                    annotateImageWithMarker(raw, m.imageMarker)
-                } else raw
-            } else null
+            val imgs = if (m.id in sendIds) {
+                m.inlineImages.map { item ->
+                    if (item.marker != null || item.drawRuler) {
+                        annotateImage(item.dataUrl, item.marker, item.drawRuler)
+                    } else item.dataUrl
+                }
+            } else emptyList()
             when {
-                img != null -> out += mapOf(
-                    "role" to "user", "content" to listOf(
-                        mapOf("type" to "text", "text" to m.text),
-                        mapOf("type" to "image_url", "image_url" to mapOf("url" to img))
-                    )
-                )
+                imgs.isNotEmpty() -> {
+                    val parts = ArrayList<Map<String, Any?>>(imgs.size + 1)
+                    if (m.text.isNotBlank()) {
+                        parts += mapOf("type" to "text", "text" to m.text)
+                    }
+                    for (img in imgs) {
+                        parts += mapOf("type" to "image_url", "image_url" to mapOf("url" to img))
+                    }
+                    out += mapOf("role" to "user", "content" to parts)
+                }
 
                 m.text.isNotBlank() -> out += mapOf("role" to "user", "content" to m.text)
             }
@@ -114,10 +124,15 @@ fun List<ChatMessage>.toApiMessages(system: String): List<Map<String, Any?>> {
     return out
 }
 
-private fun ChatMessage.hasImage() = inlineImage != null
+private fun ChatMessage.hasImage() = inlineImages.isNotEmpty()
 
-/** 在发给 AI 的图片上绘制点击/滑动标识，不修改内存中保存的原图 */
-internal fun annotateImageWithMarker(dataUrl: String, marker: ImageMarker): String {
+/** 在发给 AI 的图片上绘制坐标标尺与点击/滑动标识，不修改内存中保存的原图 */
+internal fun annotateImage(
+    dataUrl: String,
+    marker: ImageMarker? = null,
+    drawRuler: Boolean = false
+): String {
+    if (marker == null && !drawRuler) return dataUrl
     val b64 = dataUrl.substringAfter("base64,")
     val bytes = Base64.decode(b64, Base64.DEFAULT)
     val opts = BitmapFactory.Options().apply {
@@ -136,6 +151,14 @@ internal fun annotateImageWithMarker(dataUrl: String, marker: ImageMarker): Stri
         val dpi = DisplayMetricsStore.densityDpi.takeIf { it > 0 } ?: 480
         val pxPerDp = ((dpi / 160f) * (dpi / 720f)).coerceAtLeast(0.5f)
         val canvas = Canvas(bitmap)
+        if (drawRuler) {
+            BitmapEditor.drawRuler(
+                canvas = canvas,
+                width = bitmap.width,
+                height = bitmap.height,
+                pxPerDp = pxPerDp
+            )
+        }
         when (marker) {
             is ImageMarker.Swipe -> BitmapEditor.drawSwipeArrow(
                 canvas = canvas,
@@ -149,6 +172,8 @@ internal fun annotateImageWithMarker(dataUrl: String, marker: ImageMarker): Stri
             is ImageMarker.Tap -> BitmapEditor.drawTapReticle(
                 canvas = canvas, cx = marker.x * kWidth, cy = marker.y * kHeight, pxPerDp = pxPerDp
             )
+
+            null -> Unit
         }
         val bos = ByteArrayOutputStream(bytes.size)
         bitmap.compress(Bitmap.CompressFormat.JPEG, 90, bos)
@@ -160,13 +185,8 @@ internal fun annotateImageWithMarker(dataUrl: String, marker: ImageMarker): Stri
     }
 }
 
-/** 本次请求需要携带图片的 USER 消息 id */
+/** 本次请求需要携带图片的 USER 消息 id（不留存历史截图，仅在需要返回截图时发送最新截图） */
 fun List<ChatMessage>.imageIdsToSend(): Set<Long> {
-    val users = filter { it.role == Role.USER }
-    val cur = users.lastOrNull() ?: return emptySet()
-    val prev = users.getOrNull(users.size - 2)
-    return buildSet {
-        if (cur.hasImage()) add(cur.id)
-        if (prev != null && prev.accessibilityReadable == false && prev.hasImage()) add(prev.id)
-    }
+    val last = lastOrNull() ?: return emptySet()
+    return if (last.role == Role.USER && last.hasImage()) setOf(last.id) else emptySet()
 }

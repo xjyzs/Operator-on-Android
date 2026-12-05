@@ -170,9 +170,4 @@ object UidTrafficMonitor {
      * 读取指定 UID 当前的累计下载字节数
      */
     fun getUidRxBytes(targetUid: Int): Long = getUidTraffic(targetUid)[0]
-
-    /**
-     * 读取指定 UID 当前的累计上传字节数
-     */
-    fun getUidTxBytes(targetUid: Int): Long = getUidTraffic(targetUid)[1]
 }

@@ -3,7 +3,9 @@ package com.xjyzs.operator.utils.data
 import android.content.Context
 import android.content.SharedPreferences
 import androidx.core.content.edit
+import com.xjyzs.operator.utils.AgentController
 import com.xjyzs.operator.utils.execute.ActionFeedback
+import com.xjyzs.operator.utils.execute.UiJsExecutor
 import com.xjyzs.operator.utils.execute.lastMarker
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -351,6 +353,8 @@ object ChatRepository {
             _sessionTokens.value = SessionTokens()
             lastMarker = null
             ActionFeedback.reset()
+            AgentController.uiTreeTracker.reset()
+            UiJsExecutor.reset()
         }
     }
 
@@ -360,6 +364,8 @@ object ChatRepository {
             loadSessionLocked(sid)
             lastMarker = null
             ActionFeedback.reset()
+            AgentController.uiTreeTracker.reset()
+            UiJsExecutor.reset()
         }
     }
 

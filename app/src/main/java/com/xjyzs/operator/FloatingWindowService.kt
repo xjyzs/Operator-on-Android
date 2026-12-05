@@ -19,6 +19,7 @@ import android.os.Looper
 import android.os.PowerManager
 import android.os.Process.killProcess
 import android.os.Process.myPid
+import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.view.ViewTreeObserver
@@ -42,26 +43,36 @@ import com.xjyzs.operator.ui.applyFloatingPanelPosition
 import com.xjyzs.operator.ui.theme.OperatorTheme
 import com.xjyzs.operator.utils.AgentController
 import com.xjyzs.operator.utils.InputControlUtils
-import com.xjyzs.operator.utils.LayoutResp
 import com.xjyzs.operator.utils.MyLifecycleOwner
 import com.xjyzs.operator.utils.NotificationUtils
 import com.xjyzs.operator.utils.data.ChatRepository
 import com.xjyzs.operator.utils.data.DisplayMetricsStore.height
 import com.xjyzs.operator.utils.data.DisplayMetricsStore.width
 import com.xjyzs.operator.utils.data.SharedState
+import com.xjyzs.operator.utils.execute.ActionFeedback
 import com.xjyzs.operator.utils.execute.CPUFreq
+import com.xjyzs.operator.utils.execute.CapturedLayout
+import com.xjyzs.operator.utils.execute.Thumb
+import com.xjyzs.operator.utils.execute.UIElement
 import com.xjyzs.operator.utils.execute.ensureAppsInit
 import com.xjyzs.operator.utils.execute.getAppName
+import com.xjyzs.operator.utils.execute.getCurrentPkg
+import com.xjyzs.operator.utils.execute.preview
 import com.xjyzs.operator.utils.execute.screenshot
+import com.xjyzs.operator.utils.execute.uiError
 import com.xjyzs.operator.utils.ui.FloatingOverlay
+import com.xjyzs.operator.utils.ui.setTouchThrough
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.system.exitProcess
+import kotlin.time.Duration.Companion.milliseconds
 import android.graphics.Color as AndroidColor
 
 @SuppressLint("AccessibilityPolicy")
@@ -98,19 +109,17 @@ class FloatingWindowService : AccessibilityService() {
             contentDescription: CharSequence? = null,
             appNames: Collection<String> = emptyList()
         ): String {
-            val normalizedNames = appNames
-                .map { WS.replace(it, " ").trim() }
-                .filter { it.isNotEmpty() }
-                .distinct()
-                .sortedByDescending { it.length }
+            val normalizedNames =
+                appNames.map { WS.replace(it, " ").trim() }.filter { it.isNotEmpty() }.distinct()
+                    .sortedByDescending { it.length }
 
-            val items = texts.orEmpty()
-                .mapNotNull { it?.toString() }
-                .map { WS.replace(it, " ").trim() }
-                .filter { it.isNotEmpty() }
-                .toMutableList()
+            val items =
+                texts.orEmpty().mapNotNull { it?.toString() }.map { WS.replace(it, " ").trim() }
+                    .filter { it.isNotEmpty() }.toMutableList()
 
-            while (items.size > 1 && normalizedNames.any { items.last().equals(it, ignoreCase = true) }) {
+            while (items.size > 1 && normalizedNames.any {
+                    items.last().equals(it, ignoreCase = true)
+                }) {
                 items.removeAt(items.lastIndex)
             }
 
@@ -160,18 +169,103 @@ class FloatingWindowService : AccessibilityService() {
 
         @Volatile
         var instance: FloatingWindowService? = null
-        fun getLayout(
-            displayId: Int? = null,
-            currentAppPackageName: String,
-            cutLongTxt: Boolean = true
-        ): LayoutResp {
-            if (SharedState.isIgnoreAppLayout(currentAppPackageName)) return LayoutResp("", false)
-            val service = instance ?: return LayoutResp("", false)
-            return service.captureLayout(displayId, cutLongTxt)
+
+        fun getRawLayout(
+            displayId: Int? = null, currentAppPackageName: String, cutLongTxt: Boolean = true
+        ): CapturedLayout {
+            if (SharedState.isIgnoreAppLayout(currentAppPackageName)) {
+                return CapturedLayout(emptyList(), false)
+            }
+            val service = instance ?: return CapturedLayout(emptyList(), false)
+            return service.captureRawLayout(displayId, cutLongTxt)
         }
 
-        fun performAutoInput(text: String, displayId: Int = 0): Boolean {
-            return instance?.performAutoInput(text, displayId) ?: false
+        internal fun extractQueryAffixes(text: String): Pair<String, String> {
+            val normalized = cleanText(text, Int.MAX_VALUE, cutLongTxt = false)
+            if (normalized.isEmpty()) return "" to ""
+            return normalized.take(8) to normalized.takeLast(8)
+        }
+
+        internal fun countOccurrencesInLayout(layout: CapturedLayout?, sub: String): Int {
+            if (layout == null || sub.isEmpty()) return 0
+            var total = 0
+            for (el in layout.elements) {
+                val label = el.label
+                if (label.length < sub.length) continue
+                var idx = 0
+                while (true) {
+                    val found = label.indexOf(sub, idx)
+                    if (found < 0) break
+                    total++
+                    idx = found + sub.length
+                }
+            }
+            return total
+        }
+
+        internal suspend fun verifyAutoInputInternal(
+            text: String,
+            beforePkg: String,
+            ignoreBeforeLayout: Boolean,
+            beforeLayout: CapturedLayout?,
+            beforeScreenshot: String,
+            attempted: Boolean,
+            waitForStable: suspend (String) -> Unit,
+            getAfterPkg: suspend () -> String,
+            isIgnoreLayout: (String) -> Boolean,
+            captureAfterLayout: suspend () -> CapturedLayout,
+            captureAfterScreenshot: suspend () -> String,
+            decodeThumb: suspend (String) -> Thumb?,
+            hasVisualChange: suspend (Thumb?, String) -> Boolean,
+            delayMs: suspend (Long) -> Unit = { delay(it.milliseconds) },
+            recordNote: (String) -> Unit = { AgentController.recordToolNote(it) }
+        ): Boolean {
+            val (prefix, suffix) = extractQueryAffixes(text)
+            val beforePrefixCount = countOccurrencesInLayout(beforeLayout, prefix)
+            val beforeSuffixCount = countOccurrencesInLayout(beforeLayout, suffix)
+
+            waitForStable(beforePkg)
+            val afterPkg = getAfterPkg()
+            val ignoreAfterLayout = isIgnoreLayout(afterPkg)
+
+            if (!ignoreBeforeLayout && !ignoreAfterLayout && beforeLayout?.errorText == null && (prefix.isNotEmpty() || suffix.isNotEmpty())) {
+                val afterLayout = captureAfterLayout()
+                if (afterLayout.errorText == null) {
+                    val afterPrefixCount = countOccurrencesInLayout(afterLayout, prefix)
+                    val afterSuffixCount = countOccurrencesInLayout(afterLayout, suffix)
+                    if ((prefix.isNotEmpty() && afterPrefixCount > beforePrefixCount) || (suffix.isNotEmpty() && afterSuffixCount > beforeSuffixCount)) {
+                        recordNote("type(\"${text.preview()}\") ok")
+                        return true
+                    }
+                }
+            }
+
+            val beforeThumb = decodeThumb(beforeScreenshot)
+            if (beforeThumb == null) {
+                recordNote("Input attempted; verify on screen.")
+                return attempted
+            }
+
+            var changed = false
+            for (attempt in 0 until 5) {
+                if (attempt > 0) delayMs(100L)
+                val afterScreenshot = captureAfterScreenshot()
+                changed = hasVisualChange(beforeThumb, afterScreenshot)
+                if (changed) break
+            }
+
+            if (changed) {
+                recordNote("Input attempted; verify on screen.")
+                return true
+            }
+
+            uiError("type", "No screen change detected after input", "Tap the text field first.")
+        }
+
+        suspend fun performAutoInput(
+            text: String, displayId: Int = 0, clear: Boolean = true
+        ): Boolean {
+            return instance?.performAutoInput(text, displayId, clear) ?: false
         }
 
         suspend fun captureScreenForWeb(): String {
@@ -293,17 +387,63 @@ class FloatingWindowService : AccessibilityService() {
         setupKeyboardListener()
     }
 
-    fun performAutoInput(text: String, targetDisplayId: Int): Boolean {
+    suspend fun performAutoInput(
+        text: String, targetDisplayId: Int, clear: Boolean = true
+    ): Boolean {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
             return false
         }
+        if (text.isEmpty() && !clear) {
+            return true
+        }
 
+        val beforePkg = getCurrentPkg(targetDisplayId)
+        val ignoreBeforeLayout = SharedState.isIgnoreAppLayout(beforePkg)
+        val beforeLayout = if (!ignoreBeforeLayout) {
+            withContext(Dispatchers.IO) { captureRawLayout(targetDisplayId, cutLongTxt = false) }
+        } else null
+        val beforeScreenshot = screenshot(targetDisplayId)
+
+        val attempted = tryInputText(text, targetDisplayId, clear)
+
+        return verifyAutoInputInternal(
+            text = text,
+            beforePkg = beforePkg,
+            ignoreBeforeLayout = ignoreBeforeLayout,
+            beforeLayout = beforeLayout,
+            beforeScreenshot = beforeScreenshot,
+            attempted = attempted,
+            waitForStable = { pkg -> CPUFreq.waitForPageStable(packageName = pkg) },
+            getAfterPkg = { getCurrentPkg(targetDisplayId) },
+            isIgnoreLayout = { pkg -> SharedState.isIgnoreAppLayout(pkg) },
+            captureAfterLayout = {
+                withContext(Dispatchers.IO) {
+                    captureRawLayout(targetDisplayId, cutLongTxt = false)
+                }
+            },
+            captureAfterScreenshot = { screenshot(targetDisplayId) },
+            decodeThumb = { dataUrl ->
+                withContext(Dispatchers.Default) { ActionFeedback.decodeThumbnail(dataUrl) }
+            },
+            hasVisualChange = { beforeThumb, afterScreenshot ->
+                withContext(Dispatchers.Default) {
+                    ActionFeedback.hasVisualChange(beforeThumb, afterScreenshot)
+                }
+            })
+    }
+
+    private fun tryInputText(text: String, targetDisplayId: Int, clear: Boolean): Boolean {
         // Android 13+
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             try {
                 val inputMethod = this.inputMethod
                 val inputConnection = inputMethod?.currentInputConnection
                 if (inputConnection != null) {
+                    if (clear) {
+                        inputConnection.performContextMenuAction(android.R.id.selectAll)
+                        inputConnection.commitText("", 1, null)
+                        inputConnection.deleteSurroundingText(100_000, 100_000)
+                    }
                     inputConnection.commitText(text, 1, null)
                     return true
                 }
@@ -314,31 +454,46 @@ class FloatingWindowService : AccessibilityService() {
         // 其他情况
         val displays = windowsOnAllDisplays
         val virtualWindows = displays.get(targetDisplayId)
-        if (virtualWindows.isNullOrEmpty()) {
-            return false
-        }
-
         var targetNode: AccessibilityNodeInfo? = null
-        for (window in virtualWindows) {
-            val rootNode = window.root ?: continue
-            targetNode = findFocusedNodeManually(rootNode)
-            rootNode.recycle()
+        if (!virtualWindows.isNullOrEmpty()) {
+            for (window in virtualWindows) {
+                val rootNode = window.root ?: continue
+                targetNode = findFocusedNodeManually(rootNode)
+                rootNode.recycle()
 
-            if (targetNode != null) {
-                break
+                if (targetNode != null) {
+                    break
+                }
             }
         }
 
         return try {
-            val arguments = Bundle().apply {
-                putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
+            var success = false
+            if (targetNode != null && (clear || !targetNode.isPassword)) {
+                val newText = if (clear) {
+                    text
+                } else {
+                    val isShowingHint = Build.VERSION.SDK_INT >= 26 && targetNode.isShowingHintText
+                    val existing = if (isShowingHint) "" else targetNode.text?.toString().orEmpty()
+                    val selStart = targetNode.textSelectionStart
+                    val selEnd = targetNode.textSelectionEnd
+                    if (selStart >= 0 && selEnd >= selStart && selEnd <= existing.length) {
+                        existing.substring(0, selStart) + text + existing.substring(selEnd)
+                    } else {
+                        existing + text
+                    }
+                }
+                val arguments = Bundle().apply {
+                    putCharSequence(
+                        AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, newText
+                    )
+                }
+                success = targetNode.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, arguments)
             }
-            var success =
-                targetNode?.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, arguments) ?: false
-            if (!success) success = performPasteFallback(this, text, targetDisplayId)
+            if (!success) success = performPasteFallback(this, text, targetDisplayId, clear)
             success
         } catch (_: Exception) {
-            performPasteFallback(this, text, targetDisplayId)
+            performPasteFallback(this, text, targetDisplayId, clear)
         } finally {
             targetNode?.recycle()
         }
@@ -360,11 +515,8 @@ class FloatingWindowService : AccessibilityService() {
     }
 
     private fun performPasteFallback(
-        context: Context,
-        text: String,
-        targetDisplayId: Int
+        context: Context, text: String, targetDisplayId: Int, clear: Boolean = true
     ): Boolean {
-        AgentController.setToolResult("已尝试输入,请根据屏幕确认输入成功")
         val clipboard =
             context.getSystemService(CLIPBOARD_SERVICE) as? ClipboardManager ?: return false
 
@@ -373,7 +525,13 @@ class FloatingWindowService : AccessibilityService() {
 
         val clip = ClipData.newPlainText("paste", text)
         clipboard.setPrimaryClip(clip)
-        InputControlUtils.pasteShortcut(targetDisplayId)
+        if (clear) {
+            InputControlUtils.pasteShortcut(targetDisplayId)
+        } else {
+            InputControlUtils.pressKeyCombo(
+                intArrayOf(KeyEvent.KEYCODE_CTRL_LEFT, KeyEvent.KEYCODE_V), targetDisplayId
+            )
+        }
 
         // 还原剪贴板
         if (previousClip != null) {
@@ -383,19 +541,34 @@ class FloatingWindowService : AccessibilityService() {
         return true
     }
 
+    private fun updateOverlayTouchFlags(flags: Int) {
+        layoutParams.flags = flags
+        if (isViewAdded) {
+            try {
+                mWindowManager.updateViewLayout(mFloatingView, layoutParams)
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun terminateService() {
+        stopForeground(true)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            disableSelf()
+        } else {
+            stopSelf()
+        }
+        killProcess(myPid())
+        exitProcess(0)
+    }
+
     private val showFloatingReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             val action = intent?.action ?: return
             if (action == "ACTION_KILL_SELF") {
                 cleanup()
-                stopForeground(true)
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-                    disableSelf()
-                } else {
-                    stopSelf()
-                }
-                killProcess(myPid())
-                exitProcess(0)
+                terminateService()
             }
             ensureOverlayInitialized()
             if (!overlayInitialized) return
@@ -403,25 +576,13 @@ class FloatingWindowService : AccessibilityService() {
                 "ACTION_SHOW_FLOATING" -> mFloatingView.visibility = View.VISIBLE
                 "ACTION_HIDE_FLOATING" -> mFloatingView.visibility = View.GONE
                 "ACTION_ENABLE_TOUCH_THROUGH" -> {
-                    layoutParams.flags =
-                        FLAG_NOT_FOCUSABLE or FLAG_NOT_TOUCHABLE or FLAG_LAYOUT_NO_LIMITS
-                    if (isViewAdded) {
-                        try {
-                            mWindowManager.updateViewLayout(mFloatingView, layoutParams)
-                        } catch (_: Exception) {
-                        }
-                    }
+                    setTouchThrough(mFloatingView, true)
+                    updateOverlayTouchFlags(layoutParams.flags or FLAG_NOT_TOUCHABLE)
                 }
 
                 "ACTION_DISABLE_TOUCH_THROUGH" -> {
-                    layoutParams.flags =
-                        FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or FLAG_LAYOUT_NO_LIMITS
-                    if (isViewAdded) {
-                        try {
-                            mWindowManager.updateViewLayout(mFloatingView, layoutParams)
-                        } catch (_: Exception) {
-                        }
-                    }
+                    setTouchThrough(mFloatingView, false)
+                    updateOverlayTouchFlags(layoutParams.flags and FLAG_NOT_TOUCHABLE.inv())
                 }
 
                 "ACTION_UPDATE_FLOATING_STATE" -> {
@@ -429,6 +590,7 @@ class FloatingWindowService : AccessibilityService() {
                     if (enabled) {
                         if (!isViewAdded) {
                             try {
+                                layoutParams.flags = layoutParams.flags and FLAG_NOT_TOUCHABLE.inv()
                                 mWindowManager.addView(mFloatingView, layoutParams)
                                 isViewAdded = true
                             } catch (_: Exception) {
@@ -455,7 +617,7 @@ class FloatingWindowService : AccessibilityService() {
         clearToasts()
         appNameCache.clear()
         WebRemoteServer.stop()
-        CPUFreq.destroy()
+        com.xjyzs.operator.utils.execute.UiJsExecutor.resetAsync()
         serviceScope.cancel()
         if (wakeLock.isHeld) wakeLock.release()
         InputControlUtils.release()
@@ -477,14 +639,7 @@ class FloatingWindowService : AccessibilityService() {
             unregisterReceiver(showFloatingReceiver)
         } catch (_: Exception) {
         }
-        stopForeground(true)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-            disableSelf()
-        } else {
-            stopSelf()
-        }
-        killProcess(myPid())
-        exitProcess(0)
+        terminateService()
     }
 
     override fun onDestroy() {
@@ -515,7 +670,8 @@ class FloatingWindowService : AccessibilityService() {
             } else {
                 pm.getApplicationInfo(pkg, 0)
             }
-            appInfo.loadLabel(pm).toString().trim().takeIf { it.isNotEmpty() }?.let { names.add(it) }
+            appInfo.loadLabel(pm).toString().trim().takeIf { it.isNotEmpty() }
+                ?.let { names.add(it) }
         } catch (_: Exception) {
         }
         try {
@@ -572,7 +728,7 @@ class FloatingWindowService : AccessibilityService() {
 
     override fun onInterrupt() {}
 
-    fun captureLayout(displayId: Int? = null, cutLongTxt: Boolean = true): LayoutResp {
+    fun captureRawLayout(displayId: Int? = null, cutLongTxt: Boolean = true): CapturedLayout {
         val rootNode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             val targetId = displayId ?: 0
             val displayWindows = windowsOnAllDisplays.get(targetId) ?: emptyList()
@@ -582,28 +738,60 @@ class FloatingWindowService : AccessibilityService() {
             appWindow?.root ?: if (targetId == 0) rootInActiveWindow else null
         } else {
             rootInActiveWindow
-        } ?: return LayoutResp(
-            JSONObject().apply {
-                put("error", getString(R.string.cannot_get_screen_layout))
-            }.toString(), false
+        } ?: return CapturedLayout(
+            emptyList(), false
         )
 
-        val tree = buildTree(rootNode, null, 0, BuildCtx(MAX_NODES, cutLongTxt), isRoot = true)
-            ?: return LayoutResp("", false)
+        val w = width.coerceAtLeast(1)
+        val h = height.coerceAtLeast(1)
+        val tree = buildTree(
+            rootNode,
+            null,
+            0,
+            BuildCtx(MAX_NODES, MAX_OFFSCREEN_NODES, MAX_INVISIBLE_NODES, cutLongTxt, w, h),
+            isRoot = true
+        ) ?: return CapturedLayout(emptyList(), false)
 
         val minPx = (4 * resources.displayMetrics.density).toInt().coerceAtLeast(3)
         val elements = extractElements(tree, width, height, minPx, cutLongTxt)
-
-        val sb = StringBuilder()
-        for (e in elements) sb.appendLine(render(e, width, height))
-        return LayoutResp(
-            sb.toString().trimEnd(),
-            checkAccessibilityReadable(elements, width, height)
+        val uiElements = elements.map { e ->
+            val nx = (e.px * 999L / w).toInt().coerceIn(0, 999)
+            val ny = (e.py * 999L / h).toInt().coerceIn(0, 999)
+            val nLeft = (e.rect.left * 999L / w).toInt().coerceIn(0, 999)
+            val nTop = (e.rect.top * 999L / h).toInt().coerceIn(0, 999)
+            val nRight = (e.rect.right * 999L / w).toInt().coerceIn(0, 999)
+            val nBottom = (e.rect.bottom * 999L / h).toInt().coerceIn(0, 999)
+            UIElement(
+                type = e.type,
+                label = e.label,
+                flags = e.flags,
+                idHint = e.idHint,
+                nx = nx,
+                ny = ny,
+                nLeft = nLeft,
+                nTop = nTop,
+                nRight = nRight,
+                nBottom = nBottom,
+                interactive = e.interactive,
+                isOut = e.isOut,
+                rendered = render(e, w, h),
+                resId = e.resId,
+                className = e.className,
+                treePath = e.treePath,
+                inScroll = e.inScroll,
+                scrollContainerId = e.scrollContainerId,
+                rowKey = e.rowKey
+            )
+        }
+        return CapturedLayout(
+            uiElements, checkAccessibilityReadable(elements, w, h)
         )
     }
 
     private val MAX_DEPTH = 50
     private val MAX_NODES = 1500
+    private val MAX_OFFSCREEN_NODES = 300
+    private val MAX_INVISIBLE_NODES = 500
     private val MAX_INTERACTIVE = 100
     private val MAX_TEXT = 200
     private val CURRENCY = "¥￥\$€£₩"
@@ -611,21 +799,38 @@ class FloatingWindowService : AccessibilityService() {
     private val OBFUSCATED_ID = Regex("^(?:[a-z]{1,2}|[a-z]?\\d+[a-z]?\\d*)$")
     private val GRID = doubleArrayOf(0.5, 0.25, 0.75, 0.1, 0.9)
 
-    private class BuildCtx(var left: Int, val cutLongTxt: Boolean)
+    private class BuildCtx(
+        var left: Int,
+        var offscreenLeft: Int,
+        var invisibleLeft: Int,
+        val cutLongTxt: Boolean,
+        val w: Int,
+        val h: Int
+    )
 
     private class UiNode(
         val rect: Rect,
         val type: String,
         val label: String,
+        val roleDesc: String,
         val idHint: String,
         val clickable: Boolean,
-        val editable: Boolean,
-        val emptyInput: Boolean,
+        var editable: Boolean,
+        var emptyInput: Boolean,
         var scroll: String,
         val checkState: Int,
         val selected: Boolean,
         val enabled: Boolean,
-        var hidden: String = ""
+        val invisible: Boolean = false,
+        var hidden: String = "",
+        var hasHint: Boolean = false,
+        var fromEditCls: Boolean = false,
+        var absorbed: Boolean = false,
+        val resId: String = "",
+        val className: String = "",
+        val childIndex: Int = 0,
+        val inScroll: Boolean = false,
+        val rawScrollable: Boolean = false
     ) {
         val children = ArrayList<UiNode>(2)
         var parent: UiNode? = null
@@ -641,10 +846,36 @@ class FloatingWindowService : AccessibilityService() {
         var type: String,
         var label: String,
         var flags: String,
+        var idHint: String,
         var px: Int,
         var py: Int,
         val rect: Rect,
-        var interactive: Boolean
+        var interactive: Boolean,
+        var isOut: Boolean = false,
+        var isHidden: Boolean = false,
+        var resId: String = "",
+        var className: String = "",
+        var treePath: String = "",
+        var inScroll: Boolean = false,
+        var scrollContainerId: String = "",
+        var rowKey: String = ""
+    )
+
+    private data class NodeFingerprintMeta(
+        val treePath: String, val scrollContainerId: String, val rowKey: String
+    )
+
+    private val BTN_ID_RE = Regex(
+        "(^|_)(btn|button|submit|confirm|send|clear|close|del|delete|icon)($|_)",
+        RegexOption.IGNORE_CASE
+    )
+    private val EDIT_ID_RE = Regex(
+        "(edit|input|search_?bar|search_?box|search_?tv|search_?text|comment_?box|msg_?input|chat_?input|(^|_)et(_|$)|(^|_)edt(_|$))",
+        RegexOption.IGNORE_CASE
+    )
+    private val PLACEHOLDER_RE = Regex(
+        "^(请?输入|点[此击]输入|写评论|写点什么|说点什么|发表评论|发一条评论|发消息|给.+发消息|添加评论|搜索\\.\\.\\.|搜索…|搜索你想|大家都在搜|搜一搜|搜索(?!历史|结果|设置|记录|热词|排行)[\\u4e00-\\u9fa5A-Za-z0-9]{2,8}$|search\\.\\.\\.|search…|search\\s+(for\\s+)?\\S+|enter\\s+\\S+|type\\s+(a\\s+|here|\\S+)|add\\s+(a\\s+)?comment|write\\s+(a\\s+|something))",
+        RegexOption.IGNORE_CASE
     )
 
     private fun buildTree(
@@ -652,39 +883,141 @@ class FloatingWindowService : AccessibilityService() {
         parent: UiNode?,
         depth: Int,
         ctx: BuildCtx,
-        isRoot: Boolean = false
+        isRoot: Boolean = false,
+        inScroll: Boolean = false,
+        allowInvisibleOffscreen: Boolean = false,
+        allowInvisibleOnscreen: Boolean = false,
+        childIndex: Int = 0
     ): UiNode? {
-        if (!isRoot && !node.isVisibleToUser) return null
-        if (depth > MAX_DEPTH || ctx.left <= 0) return null
-        ctx.left--
+        if (!isRoot && !allowInvisibleOffscreen && !allowInvisibleOnscreen && !node.isVisibleToUser) return null
+        if (depth > MAX_DEPTH) return null
+        when {
+            allowInvisibleOffscreen -> {
+                if (ctx.offscreenLeft <= 0) return null
+                ctx.offscreenLeft--
+            }
+
+            allowInvisibleOnscreen -> {
+                if (ctx.invisibleLeft <= 0) return null
+                ctx.invisibleLeft--
+            }
+
+            else -> {
+                if (ctx.left <= 0) return null
+                ctx.left--
+            }
+        }
 
         val rect = Rect().also { node.getBoundsInScreen(it) }
-        val editable = node.isEditable
+        val actions = node.actionList
+        val hasClickAction = actions.contains(AccessibilityAction.ACTION_CLICK)
+        val hasSetTextAction = actions.contains(AccessibilityAction.ACTION_SET_TEXT)
+        val cls = node.className?.toString().orEmpty()
+        val isEditCls = cls.contains("EditText")
+        val enabled = node.isEnabled
+        val focusable = node.isFocusable
+        val showingHint = Build.VERSION.SDK_INT >= 26 && node.isShowingHintText
+        val hasHintOnly =
+            Build.VERSION.SDK_INT >= 26 && !node.hintText.isNullOrEmpty() && node.text.isNullOrEmpty()
+        val inputType = node.inputType
+
+        val roleDesc = cleanText(
+            node.extras?.getCharSequence("AccessibilityNodeInfo.roleDescription"),
+            MAX_INTERACTIVE,
+            ctx.cutLongTxt
+        )
+        val roleLower = roleDesc.lowercase()
+        val isTextboxRole =
+            roleLower.contains("edit") || roleLower.contains("textbox") || roleLower.contains("text box") || roleLower.contains(
+                "text field"
+            ) || roleLower.contains("searchbox") || roleLower.contains("编辑框") || roleLower.contains(
+                "输入框"
+            ) || roleLower.contains("文本框")
+
+        val rawClickable = node.isClickable || node.isCheckable || hasClickAction
+
+        // 真实可输入判定：必须 enabled；EditText 必须同时具备 isEditable + ACTION_SET_TEXT + focusable
+        val editable = enabled && when {
+            isEditCls -> node.isEditable && hasSetTextAction && focusable
+            else -> hasSetTextAction || (node.isEditable && focusable) || (inputType != android.text.InputType.TYPE_NULL && (focusable || rawClickable)) || showingHint || (isTextboxRole && (focusable || rawClickable))
+        }
+
+        // 禁用或只读展示型 EditText（如 <textarea readonly>）不保留 clickable，避免被误渲染为 [Btn]
+        // 例外：enabled && !focusable && rawClickable（常见的点击弹出选择器 EditText）保留为 [Btn]
+        val isReadOnlyDisplayEdit = isEditCls && !editable && (!enabled || focusable)
+        val clickable = if (isReadOnlyDisplayEdit) false else rawClickable
+
+        val rawScroll = scrollDirs(node)
+        val resId = node.viewIdResourceName?.trim().orEmpty()
         val u = UiNode(
             rect = rect,
-            type = shortType(node.className?.toString().orEmpty()),
+            type = shortType(cls),
             label = ownLabel(node, ctx.cutLongTxt),
-            idHint = idHint(node),
-            clickable = node.isClickable || node.isCheckable,
+            roleDesc = roleDesc,
+            idHint = idHintFromResId(resId),
+            clickable = clickable,
             editable = editable,
-            emptyInput = editable && node.text.isNullOrEmpty(),
-            scroll = scrollDirs(node),
+            emptyInput = editable && (node.text.isNullOrEmpty() || showingHint),
+            scroll = rawScroll,
             checkState = if (!node.isCheckable) 0 else if (node.isChecked) 2 else 1,
             selected = node.isSelected,
-            enabled = node.isEnabled
-        )
-        u.parent = parent
+            enabled = enabled,
+            invisible = !isRoot && !node.isVisibleToUser && !allowInvisibleOffscreen,
+            resId = resId,
+            className = cls,
+            childIndex = childIndex,
+            inScroll = inScroll,
+            rawScrollable = shortType(cls) == "Scroll" || rawScroll.isNotEmpty() || node.isScrollable
+        ).also {
+            it.parent = parent
+            it.hasHint = hasHintOnly
+            it.fromEditCls = isEditCls
+        }
 
+        val inScrollHere = inScroll || u.rawScrollable
         for (i in 0 until node.childCount) {
             val c = node.getChild(i) ?: continue
             try {
                 if (!c.isVisibleToUser) {
-                    // 不可见子树不输出，但可为无标签的可交互父节点提供文字
-                    if (u.interactive && u.label.isEmpty() && (!ctx.cutLongTxt || u.hidden.length < 100)) {
-                        u.hidden = (u.hidden + " " + harvestLabel(c, cutLongTxt = ctx.cutLongTxt)).trim()
+                    val cRect = if (ctx.offscreenLeft > 0 || ctx.invisibleLeft > 0) {
+                        Rect().also { c.getBoundsInScreen(it) }
+                    } else null
+
+                    val validRect = cRect != null && cRect.width() > 0 && cRect.height() > 0
+                    val isOffscreen = validRect && visibleRect(cRect!!, ctx.w, ctx.h) == null
+
+                    if (isOffscreen && inScrollHere && ctx.offscreenLeft > 0) {
+                        buildTree(
+                            c,
+                            u,
+                            depth + 1,
+                            ctx,
+                            inScroll = true,
+                            allowInvisibleOffscreen = true,
+                            childIndex = i
+                        )?.let { u.children.add(it) }
+                    } else if (validRect && !isOffscreen) {
+                        if (u.interactive && u.label.isEmpty() && (!ctx.cutLongTxt || u.hidden.length < 100)) {
+                            u.hidden = (u.hidden + " " + harvestLabel(
+                                c, cutLongTxt = ctx.cutLongTxt
+                            )).trim()
+                        }
+                        if (ctx.invisibleLeft > 0) {
+                            buildTree(
+                                c,
+                                u,
+                                depth + 1,
+                                ctx,
+                                inScroll = inScrollHere,
+                                allowInvisibleOnscreen = true,
+                                childIndex = i
+                            )?.let { u.children.add(it) }
+                        }
                     }
                 } else {
-                    buildTree(c, u, depth + 1, ctx)?.let { u.children.add(it) }
+                    buildTree(
+                        c, u, depth + 1, ctx, inScroll = inScrollHere, childIndex = i
+                    )?.let { u.children.add(it) }
                 }
             } finally {
                 recycleCompat(c)
@@ -703,7 +1036,6 @@ class FloatingWindowService : AccessibilityService() {
     }
 
     private fun shortType(cls: String) = when {
-        cls.contains("EditText") -> "Edit"
         cls.contains("Button") -> "Btn"
         cls.contains("ImageView") -> "Img"
         cls.contains("CheckBox") -> "Check"
@@ -712,22 +1044,25 @@ class FloatingWindowService : AccessibilityService() {
             "ViewPager"
         ) -> "Scroll"
 
-        cls.contains("TextView") -> "Text"
+        cls.contains("TextView") || cls.contains("EditText") -> "Text"
         else -> "View"
     }
 
-    private fun cut(s: String, max: Int, cutLongTxt: Boolean) = cutText(s, max, cutLongTxt)
-
-    /** 清洗文本：折叠空白、压缩括号内空格、截断；只去掉 Unicode 私有区字符和 base64 */
-    private fun clean(s: CharSequence?, max: Int, cutLongTxt: Boolean): String =
-        cleanText(s, max, cutLongTxt)
+    private fun hasReadableText(s: String): Boolean = s.any {
+        !it.isWhitespace() && it != '\u200B' && it != '\u200C' && it != '\u200D' && it != '\uFEFF' && it != '\uFFFC'
+    }
 
     private fun ownLabel(n: AccessibilityNodeInfo, cutLongTxt: Boolean): String {
-        if (n.isPassword) return if (n.text.isNullOrEmpty()) "" else "••••"
+        val showingHint = Build.VERSION.SDK_INT >= 26 && n.isShowingHintText
+        if (n.isPassword && !n.text.isNullOrEmpty() && !showingHint) {
+            val cleanedPwdText = cleanText(n.text, MAX_INTERACTIVE, cutLongTxt)
+            if (hasReadableText(cleanedPwdText)) return "••••"
+        }
+
         val interactive = n.isClickable || n.isCheckable || n.isEditable
         val max = if (interactive) MAX_INTERACTIVE else MAX_TEXT
 
-        val c = ArrayList<CharSequence?>(10)
+        val c = ArrayList<CharSequence?>(14)
         c.add(n.text)
         c.add(n.contentDescription)
         if (Build.VERSION.SDK_INT >= 36) {
@@ -737,32 +1072,43 @@ class FloatingWindowService : AccessibilityService() {
             } catch (_: Exception) {
             }
         }
-        n.extras?.let { extras ->
+        val extras = n.extras
+        if (extras != null) {
             c.add(extras.getCharSequence("androidx.view.accessibility.AccessibilityNodeInfoCompat.SUPPLEMENTAL_DESCRIPTION_KEY"))
-            c.add(extras.getCharSequence("AccessibilityNodeInfo.roleDescription"))
         }
 
         if (Build.VERSION.SDK_INT >= 26) c.add(n.hintText)
+        if (extras != null) {
+            c.add(extras.getCharSequence("androidx.view.accessibility.AccessibilityNodeInfoCompat.HINT_TEXT_KEY"))
+        }
         if (Build.VERSION.SDK_INT >= 28) {
             c.add(n.tooltipText); c.add(n.paneTitle)
         }
+        if (extras != null) {
+            c.add(extras.getCharSequence("androidx.view.accessibility.AccessibilityNodeInfoCompat.TOOLTIP_TEXT_KEY"))
+            c.add(extras.getCharSequence("androidx.view.accessibility.AccessibilityNodeInfoCompat.PANE_TITLE_KEY"))
+        }
         if (Build.VERSION.SDK_INT >= 30) c.add(n.stateDescription)
+        if (extras != null) {
+            c.add(extras.getCharSequence("androidx.view.accessibility.AccessibilityNodeInfoCompat.STATE_DESCRIPTION_KEY"))
+        }
         if (Build.VERSION.SDK_INT >= 34) c.add(n.containerTitle)
 
-        for (x in c) clean(x, max, cutLongTxt).let { if (it.isNotEmpty()) return it }
-        if (interactive) {
-            val lb = try {
-                n.labeledBy
-            } catch (_: Exception) {
-                null
-            }
-            if (lb != null) {
-                try {
-                    val lbLabel = ownLabel(lb, cutLongTxt)
-                    if (lbLabel.isNotEmpty()) return cut(lbLabel, max, cutLongTxt)
-                } finally {
-                    recycleCompat(lb)
-                }
+        for (x in c) {
+            val cleaned = cleanText(x, max, cutLongTxt)
+            if (hasReadableText(cleaned)) return cleaned
+        }
+        val lb = try {
+            n.labeledBy
+        } catch (_: Exception) {
+            null
+        }
+        if (lb != null) {
+            try {
+                val lbLabel = ownLabel(lb, cutLongTxt)
+                if (hasReadableText(lbLabel)) return cutText(lbLabel, max, cutLongTxt)
+            } finally {
+                recycleCompat(lb)
             }
         }
         return ""
@@ -791,8 +1137,8 @@ class FloatingWindowService : AccessibilityService() {
     }
 
     /** 资源 id 的语义名 */
-    private fun idHint(n: AccessibilityNodeInfo): String {
-        val id = n.viewIdResourceName?.substringAfter("id/", "") ?: return ""
+    private fun idHintFromResId(resId: String): String {
+        val id = resId.substringAfter("id/", "")
         return if (id.length >= 3 && !OBFUSCATED_ID.matches(id)) id else ""
     }
 
@@ -801,12 +1147,10 @@ class FloatingWindowService : AccessibilityService() {
         if (!n.isScrollable) return ""
         val a = n.actionList
         val sb = StringBuilder()
-        if (Build.VERSION.SDK_INT >= 23) {
-            if (a.contains(AccessibilityAction.ACTION_SCROLL_UP)) sb.append('↑')
-            if (a.contains(AccessibilityAction.ACTION_SCROLL_DOWN)) sb.append('↓')
-            if (a.contains(AccessibilityAction.ACTION_SCROLL_LEFT)) sb.append('←')
-            if (a.contains(AccessibilityAction.ACTION_SCROLL_RIGHT)) sb.append('→')
-        }
+        if (a.contains(AccessibilityAction.ACTION_SCROLL_UP)) sb.append('↑')
+        if (a.contains(AccessibilityAction.ACTION_SCROLL_DOWN)) sb.append('↓')
+        if (a.contains(AccessibilityAction.ACTION_SCROLL_LEFT)) sb.append('←')
+        if (a.contains(AccessibilityAction.ACTION_SCROLL_RIGHT)) sb.append('→')
         if (sb.isEmpty()) {
             if (a.contains(AccessibilityAction.ACTION_SCROLL_BACKWARD)) sb.append('↑')
             if (a.contains(AccessibilityAction.ACTION_SCROLL_FORWARD)) sb.append('↓')
@@ -853,11 +1197,11 @@ class FloatingWindowService : AccessibilityService() {
             sb.append(p)
             prev = p
         }
-        return cut(sb.toString(), max, cutLongTxt)
+        return cutText(sb.toString(), max, cutLongTxt)
     }
 
     private fun isPureText(n: UiNode) =
-        n.label.isNotEmpty() && n.children.isEmpty() && !n.interactive && n.scroll.isEmpty() && !n.selected && n.checkState == 0
+        n.label.isNotEmpty() && n.children.isEmpty() && !n.interactive && n.scroll.isEmpty() && !n.selected && n.checkState == 0 && !n.invisible
 
     /** 同一行且间距小于字高的 0.4 倍，视为同一句话被拆成的行内片段 */
     private fun isInline(a: UiNode, b: UiNode): Boolean {
@@ -883,14 +1227,22 @@ class FloatingWindowService : AccessibilityService() {
                         "Text",
                         joinParts(dedupeParts(cur.map { it.label }), MAX_TEXT, cutLongTxt),
                         "",
+                        "",
                         false,
                         false,
                         false,
                         "",
                         0,
                         false,
-                        true
-                    ).also { it.parent = n })
+                        true,
+                        resId = cur[0].resId,
+                        className = "InlineText",
+                        childIndex = cur[0].childIndex,
+                        inScroll = cur[0].inScroll
+                    ).also {
+                        it.parent = n
+                        it.hasHint = cur.any { c -> c.hasHint }
+                    })
             } else out.addAll(cur)
             cur = ArrayList()
         }
@@ -906,12 +1258,90 @@ class FloatingWindowService : AccessibilityService() {
         n.children.addAll(out)
     }
 
-    private fun extractElements(
+    private fun shortClassName(cls: String): String = cls.substringAfterLast('.').ifEmpty { "View" }
+
+    private fun nodeSegment(u: UiNode): String = buildString {
+        append(shortClassName(u.className))
+        if (u.resId.isNotEmpty()) {
+            append('#').append(u.resId.substringAfter("id/", u.resId))
+        }
+        append('[').append(u.childIndex).append(']')
+    }
+
+    private fun collectRowLabels(
         root: UiNode,
-        w: Int,
-        h: Int,
-        minPx: Int,
-        cutLongTxt: Boolean
+        exclude: UiNode?,
+        limit: Int = 10,
+        nodeBudget: IntArray = intArrayOf(40),
+        out: LinkedHashSet<String> = LinkedHashSet()
+    ): LinkedHashSet<String> {
+        if (out.size >= limit || nodeBudget[0]-- <= 0) return out
+        if (root === exclude) return out
+        if (root.label.isNotEmpty() && root.label != "?") {
+            out.add(root.label)
+            if (out.size >= limit) return out
+        }
+        for (c in root.children) {
+            collectRowLabels(c, exclude, limit, nodeBudget, out)
+            if (out.size >= limit || nodeBudget[0] <= 0) break
+        }
+        return out
+    }
+
+    private fun computeNodeFingerprintMeta(n: UiNode): NodeFingerprintMeta {
+        val chain = ArrayList<UiNode>(16)
+        var cur: UiNode? = n
+        while (cur != null) {
+            chain.add(cur)
+            cur = cur.parent
+        }
+        chain.reverse()
+
+        var scrollAncestorIdx = -1
+        for (i in chain.lastIndex - 1 downTo 0) {
+            val anc = chain[i]
+            if (anc.rawScrollable || anc.type == "Scroll" || anc.scroll.isNotEmpty()) {
+                scrollAncestorIdx = i
+                break
+            }
+        }
+
+        if (scrollAncestorIdx < 0) {
+            val path = chain.joinToString("/") { nodeSegment(it) }
+            return NodeFingerprintMeta(treePath = path, scrollContainerId = "", rowKey = "")
+        }
+
+        val scrollNode = chain[scrollAncestorIdx]
+        val scrollContainerId = scrollNode.resId.ifEmpty {
+            chain.subList(0, scrollAncestorIdx + 1).joinToString("/") { nodeSegment(it) }
+        }
+
+        var rowRootIdx = -1
+        var rowKey = ""
+        val excludeNode = if (n.interactive) n else null
+        for (k in chain.lastIndex - 1 downTo scrollAncestorIdx + 1) {
+            val labels = collectRowLabels(chain[k], excludeNode, limit = 10)
+            if (labels.size > 8) break
+            if (labels.isNotEmpty()) {
+                rowRootIdx = k
+                rowKey = labels.take(4).joinToString("|")
+                break
+            }
+        }
+
+        val pathStartIdx = when {
+            rowRootIdx >= 0 -> rowRootIdx + 1
+            scrollAncestorIdx + 1 < chain.size -> scrollAncestorIdx + 1
+            else -> chain.lastIndex
+        }
+        val relPath = chain.subList(pathStartIdx, chain.size).joinToString("/") { nodeSegment(it) }
+        return NodeFingerprintMeta(
+            treePath = relPath, scrollContainerId = scrollContainerId, rowKey = rowKey
+        )
+    }
+
+    private fun extractElements(
+        root: UiNode, w: Int, h: Int, minPx: Int, cutLongTxt: Boolean
     ): List<LayoutEl> {
         if (w <= 0 || h <= 0) return emptyList()
 
@@ -928,9 +1358,10 @@ class FloatingWindowService : AccessibilityService() {
         val screenArea = w.toLong() * h
         val cands = ArrayList<Cand>()
         fun visit(n: UiNode, covered: Boolean) {
+            if (n.absorbed) return
             var cc = covered
             if (!covered) {
-                decide(n, w, h, screenArea, minPx, cutLongTxt)?.let {
+                decide(n, screenArea, minPx, cutLongTxt)?.let {
                     cands.add(it)
                     if (it.coversChildren) cc = true
                 }
@@ -951,40 +1382,130 @@ class FloatingWindowService : AccessibilityService() {
         }
         cands.removeAll { it.node in overlays }
 
-        val blockers =
-            all.filter { it.interactive && it.area <= screenArea * 0.7 && it !in overlays }
+        val blockers = all.filter {
+            !it.invisible && it.interactive && it.area <= screenArea * 0.7 && it !in overlays
+        }
+        val nonInteractiveBlockers = blockers.filter {
+            !it.editable && (it.label.isNotEmpty() || it.children.isNotEmpty() || it.hidden.isNotEmpty())
+        }
+        val emptyEditNodes = all.filter {
+            it.editable && !it.invisible && it.label.isEmpty()
+        }
 
         val out = ArrayList<LayoutEl>()
         for (c in cands) {
             val n = c.node
-            val vis = visibleRect(n.rect, w, h) ?: continue
-            val point: Pair<Int, Int> = if (n.interactive) {
+            val vis = visibleRect(n.rect, w, h)
+            val isOut = vis == null
+            val targetRect = vis ?: n.rect
+            var isHidden = false
+
+            val point: Pair<Int, Int> = if (isOut) {
+                if (n.invisible) continue
+                targetRect.centerX() to targetRect.centerY()
+            } else if (n.invisible) {
+                // 屏幕内 !isVisibleToUser 节点：若是重叠在空输入框下的占位文本则保留为可见；若被遮挡则标为 hidden；其余（View.INVISIBLE）丢弃
+                val isPlaceholderUnderEdit =
+                    !n.interactive && c.label.isNotEmpty() && emptyEditNodes.any {
+                        !isRelated(
+                            it, n
+                        ) && Rect.intersects(it.rect, vis)
+                    }
+                if (isPlaceholderUnderEdit) {
+                    vis.centerX() to vis.centerY()
+                } else {
+                    val bl = blockers.filter {
+                        it.order > n.order && !isRelated(it, n) && Rect.intersects(it.rect, vis)
+                    }
+                    if (bl.isNotEmpty() && pickPoint(vis, bl) == null) {
+                        isHidden = true
+                        vis.centerX() to vis.centerY()
+                    } else {
+                        continue
+                    }
+                }
+            } else if (n.interactive) {
                 val bl = blockers.filter {
                     it.order > n.order && !isRelated(it, n) && Rect.intersects(it.rect, vis)
                 }
-                pickPoint(vis, bl) ?: continue
+                pickPoint(vis, bl) ?: run {
+                    isHidden = true
+                    vis.centerX() to vis.centerY()
+                }
             } else {
+                val bl = nonInteractiveBlockers.filter {
+                    it.order > n.order && !isRelated(it, n) && Rect.intersects(it.rect, vis)
+                }
+                if (pickPoint(vis, bl) == null) isHidden = true
                 vis.centerX() to vis.centerY()
             }
 
+            val meta = computeNodeFingerprintMeta(n)
             out.add(
                 LayoutEl(
-                    typeOf(n), c.label, flagsOf(n), point.first, point.second, vis, n.interactive
+                    typeOf(n),
+                    c.label,
+                    flagsOf(n),
+                    n.idHint,
+                    point.first,
+                    point.second,
+                    targetRect,
+                    n.interactive,
+                    isOut = isOut,
+                    isHidden = isHidden,
+                    resId = n.resId,
+                    className = n.className,
+                    treePath = meta.treePath,
+                    inScroll = n.inScroll || meta.scrollContainerId.isNotEmpty(),
+                    scrollContainerId = meta.scrollContainerId,
+                    rowKey = meta.rowKey
                 )
             )
         }
-        return mergeDuplicates(out)
+        val merged = mergeDuplicates(out)
+        for (el in merged) {
+            val extra = when {
+                el.isOut -> "out"
+                el.isHidden -> "hidden"
+                else -> ""
+            }
+            if (extra.isNotEmpty()) {
+                el.flags = if (el.flags.isEmpty()) extra else "${el.flags},$extra"
+            }
+        }
+        return merged
+    }
+
+    private fun isPlaceholderText(s: String): Boolean =
+        s.isNotEmpty() && s.length <= 30 && PLACEHOLDER_RE.containsMatchIn(s.trim())
+
+    private fun isPseudoEditSignal(
+        idHint: String, label: String, hasHintOnly: Boolean, rect: Rect, minPx: Int
+    ): Boolean {
+        if (idHint.isNotEmpty() && BTN_ID_RE.containsMatchIn(idHint)) return false
+        if (hasHintOnly) return true
+        if (idHint.isNotEmpty() && EDIT_ID_RE.containsMatchIn(idHint)) return true
+        return rect.width() >= rect.height() * 2.0 && rect.height() <= minPx * 10 && isPlaceholderText(
+            label
+        )
+    }
+
+    private fun hasDescendantHint(n: UiNode): Boolean =
+        n.children.any { !it.interactive && (it.hasHint || hasDescendantHint(it)) }
+
+    private fun tryPromotePseudoEdit(n: UiNode, label: String, childHasHint: Boolean, minPx: Int) {
+        if (n.editable || !n.enabled || !n.clickable || n.checkState != 0 || n.fromEditCls) return
+        if (n.type != "Text" && n.type != "View") return
+        if (isPseudoEditSignal(n.idHint, label, childHasHint, n.rect, minPx)) {
+            n.editable = true
+            n.emptyInput = childHasHint || isPlaceholderText(label)
+        }
     }
 
     private fun decide(
-        n: UiNode,
-        w: Int,
-        h: Int,
-        screenArea: Long,
-        minPx: Int,
-        cutLongTxt: Boolean
+        n: UiNode, screenArea: Long, minPx: Int, cutLongTxt: Boolean
     ): Cand? {
-        if (visibleRect(n.rect, w, h) == null) return null
+        if (n.rect.width() <= 0 || n.rect.height() <= 0) return null
         val own = n.label
 
         // 尺寸小到无法被看清的节点
@@ -995,23 +1516,76 @@ class FloatingWindowService : AccessibilityService() {
         // 可交互节点
         if (n.interactive) {
             if (n.hasInteractiveDesc) {
-                return if (own.isEmpty()) null else Cand(n, own, false)
+                if (own.isNotEmpty()) {
+                    tryPromotePseudoEdit(n, own, n.hasHint, minPx)
+                    return Cand(n, own, false)
+                }
+                if (n.hidden.isNotEmpty()) {
+                    val hiddenLabel = cutText(n.hidden, MAX_INTERACTIVE, cutLongTxt)
+                    tryPromotePseudoEdit(n, hiddenLabel, n.hasHint, minPx)
+                    return Cand(n, hiddenLabel, false)
+                }
+                if (n.editable) {
+                    val fallback = n.roleDesc.ifEmpty {
+                        if (n.idHint.isNotEmpty()) "#${n.idHint}" else "?"
+                    }
+                    return Cand(n, fallback, false)
+                }
+                // 混合可点击容器（如整行可点击且内含标题 + Switch/子按钮）：收集直属非交互分支文字并吸收，避免丢掉整行 [Btn] 或搜索栏 [Edit]
+                if (n.area <= screenArea * 0.7) {
+                    val parts = ArrayList<String>()
+                    val absorbedNodes = ArrayList<UiNode>()
+                    var childHasHint = n.hasHint
+                    fun collectNonInteractive(x: UiNode) {
+                        for (c in x.children) {
+                            if (c.interactive || c.scroll.isNotEmpty()) continue
+                            if (c.hasHint) childHasHint = true
+                            if (c.label.isNotEmpty() && c.type != "Img") {
+                                parts.add(cutText(c.label, 40, cutLongTxt))
+                                if (!c.hasInteractiveDesc) absorbedNodes.add(c)
+                            }
+                            collectNonInteractive(c)
+                        }
+                    }
+                    collectNonInteractive(n)
+                    if (parts.isNotEmpty()) {
+                        val merged = joinParts(dedupeParts(parts), MAX_INTERACTIVE, cutLongTxt)
+                        if (merged.isNotEmpty()) {
+                            absorbedNodes.forEach { it.absorbed = true }
+                            tryPromotePseudoEdit(n, merged, childHasHint, minPx)
+                            return Cand(n, merged, false)
+                        }
+                    }
+                }
+                return null
             }
+
+            // 防止全屏空白根容器（如点空白收起键盘的根 View）把整屏文案合并成巨型 [Btn]
+            if (n.type == "View" && !n.editable && n.area > screenArea * 0.75 && own.isEmpty()) {
+                return null
+            }
+
             val parts = ArrayList<String>()
-            descendantTexts(n, parts, limit = if (cutLongTxt) 8 else Int.MAX_VALUE, cutLongTxt = cutLongTxt)
-            if (n.hidden.isNotEmpty()) parts.add(cut(n.hidden, 40, cutLongTxt))
+            descendantTexts(
+                n, parts, limit = if (cutLongTxt) 8 else Int.MAX_VALUE, cutLongTxt = cutLongTxt
+            )
+            if (n.hidden.isNotEmpty()) parts.add(cutText(n.hidden, 40, cutLongTxt))
             val merged = joinParts(
                 dedupeParts((if (own.isNotEmpty()) listOf(own) else emptyList()) + parts),
                 MAX_INTERACTIVE,
                 cutLongTxt
             )
-            val label = merged.ifEmpty { if (n.idHint.isNotEmpty()) "#${n.idHint}" else "?" }
+            tryPromotePseudoEdit(n, merged, n.hasHint || hasDescendantHint(n), minPx)
+            val label = merged.ifEmpty {
+                n.roleDesc.ifEmpty { if (n.idHint.isNotEmpty()) "#${n.idHint}" else "?" }
+            }
             return Cand(n, label, true)
         }
 
         // 可滚动容器
         if (n.scroll.isNotEmpty()) {
-            return Cand(n, if (n.idHint.isNotEmpty()) "#${n.idHint}" else "", false)
+            val label = own.ifEmpty { if (n.idHint.isNotEmpty()) "#${n.idHint}" else "" }
+            return Cand(n, label, false)
         }
 
         // 已勾选的节点
@@ -1020,7 +1594,9 @@ class FloatingWindowService : AccessibilityService() {
             if (own.isNotEmpty()) return Cand(n, own, !n.hasInteractiveDesc)
             if (!n.hasInteractiveDesc) {
                 val parts = ArrayList<String>()
-                descendantTexts(n, parts, limit = if (cutLongTxt) 8 else Int.MAX_VALUE, cutLongTxt = cutLongTxt)
+                descendantTexts(
+                    n, parts, limit = if (cutLongTxt) 8 else Int.MAX_VALUE, cutLongTxt = cutLongTxt
+                )
                 if (parts.isNotEmpty()) return Cand(
                     n, joinParts(dedupeParts(parts), MAX_TEXT, cutLongTxt), true
                 )
@@ -1035,20 +1611,17 @@ class FloatingWindowService : AccessibilityService() {
 
     /** 收集子孙文字，有文字时丢弃图片类子节点的描述，避免"图片说明"混进标题 */
     private fun descendantTexts(
-        n: UiNode,
-        out: MutableList<String>,
-        limit: Int = 8,
-        cutLongTxt: Boolean = true
+        n: UiNode, out: MutableList<String>, limit: Int = 8, cutLongTxt: Boolean = true
     ) {
         val txt = ArrayList<String>()
         val img = ArrayList<String>()
         fun walk(x: UiNode) {
             for (c in x.children) {
                 if (txt.size >= limit) return
-                if (c.label.isNotEmpty()) (if (c.type == "Img") img else txt).add(
-                    cut(c.label, 40, cutLongTxt)
-                )
-                else walk(c)
+                if (c.label.isNotEmpty()) {
+                    (if (c.type == "Img") img else txt).add(cutText(c.label, 40, cutLongTxt))
+                }
+                walk(c)
             }
         }
         walk(n)
@@ -1057,7 +1630,8 @@ class FloatingWindowService : AccessibilityService() {
 
     private fun typeOf(n: UiNode) = when {
         n.editable -> "Edit"
-        n.scroll.isNotEmpty() && !n.interactive -> "Scroll"
+        n.scroll.isNotEmpty() -> "Scroll"
+        n.clickable && n.checkState == 0 && n.type in setOf("View", "Text", "Img") -> "Btn"
         else -> n.type
     }
 
@@ -1128,6 +1702,15 @@ class FloatingWindowService : AccessibilityService() {
         ))
     }
 
+    private fun typeRank(t: String) = when (t) {
+        "Edit" -> 5
+        "Check", "Switch" -> 4
+        "Btn" -> 3
+        "Scroll" -> 2
+        "Img" -> 1
+        else -> 0
+    }
+
     private fun mergeInto(prev: LayoutEl, e: LayoutEl) {
         prev.label = when {
             e.label.isEmpty() || e.label == "?" -> prev.label
@@ -1142,13 +1725,31 @@ class FloatingWindowService : AccessibilityService() {
                 }
             }
         }
-        // 两者一个可点一个不可点时，采用可点那个的坐标
+        // 两者一个可点一个不可点时，采用可点那个的坐标与指纹上下文
         if (e.interactive && !prev.interactive) {
             prev.px = e.px; prev.py = e.py; prev.interactive = true
+            if (e.resId.isNotEmpty()) prev.resId = e.resId
+            if (e.className.isNotEmpty()) prev.className = e.className
+            if (e.treePath.isNotEmpty()) prev.treePath = e.treePath
         }
+        prev.isOut = prev.isOut && e.isOut
+        prev.isHidden = prev.isHidden && e.isHidden
         if (prev.flags.isEmpty()) prev.flags = e.flags
-        if ((prev.type == "View" || prev.type == "Text") && e.type != "View" && e.type != "Text") prev.type =
-            e.type
+        if (prev.idHint.isEmpty()) prev.idHint = e.idHint
+        if (prev.resId.isEmpty() && e.resId.isNotEmpty()) prev.resId = e.resId
+        if (prev.className.isEmpty() && e.className.isNotEmpty()) prev.className = e.className
+        if (prev.treePath.isEmpty() && e.treePath.isNotEmpty()) prev.treePath = e.treePath
+        if (prev.rowKey.isEmpty() && e.rowKey.isNotEmpty()) prev.rowKey = e.rowKey
+        if (prev.scrollContainerId.isEmpty() && e.scrollContainerId.isNotEmpty()) {
+            prev.scrollContainerId = e.scrollContainerId
+            prev.inScroll = e.inScroll
+        }
+        if (typeRank(e.type) > typeRank(prev.type)) {
+            prev.type = e.type
+            if (e.type == "Edit" && "edit" !in prev.flags && e.flags.isNotEmpty()) {
+                prev.flags = if (prev.flags.isEmpty()) e.flags else "${prev.flags},${e.flags}"
+            }
+        }
     }
 
     private fun mergeDuplicates(list: List<LayoutEl>): List<LayoutEl> {
@@ -1171,13 +1772,11 @@ class FloatingWindowService : AccessibilityService() {
 
     /** 判断无障碍获取的内容是否是空壳 */
     private fun checkAccessibilityReadable(
-        elements: List<LayoutEl>,
-        w: Int,
-        h: Int
+        elements: List<LayoutEl>, w: Int, h: Int
     ): Boolean {
         val screenArea = w.toLong() * h
         return elements.any { e ->
-            if (e.label.isBlank() || e.label == "?") return@any false
+            if (e.isOut || e.isHidden || e.label.isBlank() || e.label == "?") return@any false
 
             val normY = (e.rect.top + e.rect.bottom) / 2 * 999L / h
             if (normY !in 131..869) return@any false

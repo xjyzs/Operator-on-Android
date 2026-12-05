@@ -7,7 +7,6 @@ import android.os.Bundle
 import android.os.Looper
 import android.os.Parcelable
 import android.os.Vibrator
-import android.os.VibratorManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.ReportDrawn
 import androidx.activity.compose.setContent
@@ -27,7 +26,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -87,6 +85,8 @@ import com.xjyzs.operator.utils.data.ModelConfigRepository
 import com.xjyzs.operator.utils.data.SharedState
 import com.xjyzs.operator.utils.getCachedInstalledApps
 import com.xjyzs.operator.utils.getInstalledApps
+import com.xjyzs.operator.utils.getVibrator
+import com.xjyzs.operator.utils.openAdbKeyboardDownload
 import com.xjyzs.operator.utils.preloadAppsInBackground
 import com.xjyzs.operator.utils.ui.AppSelectorDialog
 import com.xjyzs.operator.utils.ui.CardEntry
@@ -125,14 +125,7 @@ fun ConfigUI() {
     ReportDrawn()
     val context = LocalContext.current
 
-    val vibrator = remember {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            val vm = context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager
-            vm?.defaultVibrator ?: (context.getSystemService(Context.VIBRATOR_SERVICE) as Vibrator)
-        } else {
-            context.getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
-        }
-    }
+    val vibrator = remember { getVibrator(context) }
 
     val navigator = rememberNavigator(ConfigScreen.Main)
     val predictiveBackHandler = remember {
@@ -276,7 +269,7 @@ private fun ConfigMainScreen(
         }, containerColor = MaterialTheme.colorScheme.surfaceContainer
     ) { innerPadding ->
         Column(
-            Modifier.fillMaxSize().wrapContentSize(Alignment.Center).padding(innerPadding)
+            Modifier.fillMaxSize().padding(innerPadding)
                 .padding(horizontal = 30.dp).imePadding().verticalScroll(scrollState)
         ) {
             SmallTitle(stringResource(R.string.general_section))
@@ -357,17 +350,9 @@ private fun ConfigMainScreen(
                         )
                         Row {
                             Spacer(Modifier.weight(1f))
-                            TextButton({
-                                try {
-                                    val intent = Intent(
-                                        Intent.ACTION_VIEW,
-                                        "https://github.com/senzhk/ADBKeyBoard/releases/tag/v2.5-dev".toUri()
-                                    ).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
-                                    context.startActivity(intent)
-                                    context.sendBroadcast(Intent("ACTION_KILL_SELF"))
-                                } catch (_: Exception) {
-                                }
-                            }) { Text(stringResource(R.string.go_to_download)) }
+                            TextButton({ openAdbKeyboardDownload(context) }) {
+                                Text(stringResource(R.string.go_to_download))
+                            }
                         }
                     }
                 }

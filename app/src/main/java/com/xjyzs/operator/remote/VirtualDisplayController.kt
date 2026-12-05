@@ -16,10 +16,8 @@ class VirtualDisplayController {
     private var currentH: Int = 0
     private var currentDpi: Int = 0
     private val VIRTUAL_DISPLAY_FLAG_PUBLIC: Int = DisplayManager.VIRTUAL_DISPLAY_FLAG_PUBLIC
-    private val VIRTUAL_DISPLAY_FLAG_PRESENTATION: Int = DisplayManager.VIRTUAL_DISPLAY_FLAG_PRESENTATION
     private val VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY: Int = DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY
     private val VIRTUAL_DISPLAY_FLAG_SUPPORTS_TOUCH: Int = 1 shl 6
-    private val VIRTUAL_DISPLAY_FLAG_SHOULD_SHOW_SYSTEM_DECORATIONS: Int = 1 shl 9
     private val VIRTUAL_DISPLAY_FLAG_TRUSTED: Int = 1 shl 10
     private val VIRTUAL_DISPLAY_FLAG_OWN_DISPLAY_GROUP: Int = 1 shl 11
     private val VIRTUAL_DISPLAY_FLAG_ALWAYS_UNLOCKED: Int = 1 shl 12
@@ -121,6 +119,12 @@ class VirtualDisplayController {
             currentDisplayId = -1
             currentToken = null
         }
+    }
+
+    @Synchronized
+    fun getSize(displayId: Int): Pair<Int, Int>? {
+        if (displayId != currentDisplayId || currentW <= 0 || currentH <= 0) return null
+        return currentW to currentH
     }
 
     @Synchronized

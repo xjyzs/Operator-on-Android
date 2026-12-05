@@ -8,6 +8,7 @@ import android.content.res.Configuration
 import android.os.Build
 import androidx.core.net.toUri
 import com.xjyzs.operator.R
+import com.xjyzs.operator.utils.currentPrimaryLocale
 import com.xjyzs.operator.utils.ensurePackageMonitorRegistered
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -160,11 +161,11 @@ suspend fun init(context: Context) {
         } else {
             pm.getInstalledApplications(0)
         }
+        val launcherIntent = Intent(Intent.ACTION_MAIN).apply {
+            addCategory(Intent.CATEGORY_LAUNCHER)
+        }
 
         val resolvedEntries: List<ResolvedAppEntry> = if (installedApps.size < 5) {
-            val launcherIntent = Intent(Intent.ACTION_MAIN).apply {
-                addCategory(Intent.CATEGORY_LAUNCHER)
-            }
             val launcherApps = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 pm.queryIntentActivities(
                     launcherIntent,
@@ -210,9 +211,6 @@ suspend fun init(context: Context) {
                 }
             }
         } else {
-            val launcherIntent = Intent(Intent.ACTION_MAIN).apply {
-                addCategory(Intent.CATEGORY_LAUNCHER)
-            }
             val launcherPackages = runCatching {
                 val infos = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                     pm.queryIntentActivities(launcherIntent, PackageManager.ResolveInfoFlags.of(0L))
@@ -281,25 +279,11 @@ private fun normalizeKey(appName: String): String {
     return appName.trim().lowercase(Locale.US).replace(Regex("[\\s-]+"), "")
 }
 
-private fun currentLocaleTag(context: Context): String {
-    val locale = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-        val locales = context.resources.configuration.locales
-        if (!locales.isEmpty) locales[0] else Locale.getDefault()
-    } else {
-        context.resources.configuration.locale
-    }
-    return locale.toLanguageTag()
-}
+private fun currentLocaleTag(context: Context): String =
+    context.currentPrimaryLocale().toLanguageTag()
 
-private fun isEnglishLocale(context: Context): Boolean {
-    val locale = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-        val locales = context.resources.configuration.locales
-        if (!locales.isEmpty) locales[0] else Locale.getDefault()
-    } else {
-        context.resources.configuration.locale
-    }
-    return locale.language == Locale.ENGLISH.language
-}
+private fun isEnglishLocale(context: Context): Boolean =
+    context.currentPrimaryLocale().language == Locale.ENGLISH.language
 
 private fun getEnglishLabel(
     context: Context,

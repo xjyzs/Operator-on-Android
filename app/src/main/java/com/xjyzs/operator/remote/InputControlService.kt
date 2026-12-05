@@ -32,7 +32,6 @@ import kotlin.system.exitProcess
 
 class InputControlService : IInputControl.Stub() {
     companion object {
-        const val SERVICE_NAME = "com.xjyzs.operator.input_control"
         private const val INJECT_MODE_WAIT_FOR_RESULT = 2
     }
 
@@ -83,7 +82,7 @@ class InputControlService : IInputControl.Stub() {
     }
 
     @Synchronized
-    fun pressKey(keyCode: Int, displayId: Int) {
+    override fun pressKey(keyCode: Int, displayId: Int) {
         val now = SystemClock.uptimeMillis()
         val downEvent = KeyEvent(
             now,
@@ -114,25 +113,135 @@ class InputControlService : IInputControl.Stub() {
     }
 
     @Synchronized
-    override fun pasteShortcut(displayId: Int) {
-        val ctrl = KeyEvent.META_CTRL_ON or KeyEvent.META_CTRL_LEFT_ON
+    override fun pressKeyCombo(keyCodes: IntArray, displayId: Int) {
+        if (keyCodes.isEmpty()) return
+        if (keyCodes.size == 1) {
+            pressKey(keyCodes[0], displayId)
+            return
+        }
+        val downTime = SystemClock.uptimeMillis()
+        var metaState = 0
+        val pressed = ArrayList<Int>(keyCodes.size)
+
         fun send(action: Int, code: Int, meta: Int) {
             val now = SystemClock.uptimeMillis()
             val e = KeyEvent(
-                now, now, action, code, 0, meta,
-                KeyCharacterMap.VIRTUAL_KEYBOARD, 0, 0, InputDevice.SOURCE_KEYBOARD
+                downTime,
+                now,
+                action,
+                code,
+                0,
+                meta,
+                KeyCharacterMap.VIRTUAL_KEYBOARD,
+                0,
+                0,
+                InputDevice.SOURCE_KEYBOARD
             )
             doInject(e, displayId)
         }
-        send(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_CTRL_LEFT, ctrl)
-        send(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_A, ctrl)
-        send(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_A, ctrl)
-        send(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_CTRL_LEFT, 0)
 
-        send(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_CTRL_LEFT, ctrl)
-        send(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_V, ctrl)
-        send(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_V, ctrl)
-        send(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_CTRL_LEFT, 0)
+        for (code in keyCodes) {
+            metaState = metaState or modifierMaskForKeyCode(code)
+            send(KeyEvent.ACTION_DOWN, code, metaState)
+            pressed += code
+        }
+        for (i in pressed.lastIndex downTo 0) {
+            val code = pressed[i]
+            metaState = metaState and modifierMaskForKeyCode(code).inv()
+            send(KeyEvent.ACTION_UP, code, metaState)
+        }
+    }
+
+    private fun modifierMaskForKeyCode(keyCode: Int): Int = when (keyCode) {
+        KeyEvent.KEYCODE_CTRL_LEFT -> KeyEvent.META_CTRL_ON or KeyEvent.META_CTRL_LEFT_ON
+        KeyEvent.KEYCODE_CTRL_RIGHT -> KeyEvent.META_CTRL_ON or KeyEvent.META_CTRL_RIGHT_ON
+        KeyEvent.KEYCODE_SHIFT_LEFT -> KeyEvent.META_SHIFT_ON or KeyEvent.META_SHIFT_LEFT_ON
+        KeyEvent.KEYCODE_SHIFT_RIGHT -> KeyEvent.META_SHIFT_ON or KeyEvent.META_SHIFT_RIGHT_ON
+        KeyEvent.KEYCODE_ALT_LEFT -> KeyEvent.META_ALT_ON or KeyEvent.META_ALT_LEFT_ON
+        KeyEvent.KEYCODE_ALT_RIGHT -> KeyEvent.META_ALT_ON or KeyEvent.META_ALT_RIGHT_ON
+        KeyEvent.KEYCODE_META_LEFT -> KeyEvent.META_META_ON or KeyEvent.META_META_LEFT_ON
+        KeyEvent.KEYCODE_META_RIGHT -> KeyEvent.META_META_ON or KeyEvent.META_META_RIGHT_ON
+        KeyEvent.KEYCODE_SYM -> KeyEvent.META_SYM_ON
+        KeyEvent.KEYCODE_FUNCTION -> KeyEvent.META_FUNCTION_ON
+        else -> 0
+    }
+
+    private fun resolveClipboardService(): Pair<Any, String>? {
+        val binder = ServiceManager.getService("clipboard") ?: return null
+        val iClipboard = Class.forName("android.content.IClipboard\$Stub")
+            .getMethod("asInterface", IBinder::class.java)
+            .invoke(null, binder) ?: return null
+        val pkg = if (android.os.Process.myUid() == 0) "android" else "com.android.shell"
+        return iClipboard to pkg
+    }
+
+    private fun fillClipboardArgs(
+        parameterTypes: Array<Class<*>>,
+        pkg: String,
+        uid: Int,
+        clipData: android.content.ClipData? = null
+    ): Array<Any?> {
+        val args = arrayOfNulls<Any>(parameterTypes.size)
+        var firstStringUsed = false
+        var firstIntUsed = false
+        for (i in parameterTypes.indices) {
+            when (parameterTypes[i]) {
+                android.content.ClipData::class.java -> args[i] = clipData
+                String::class.java -> {
+                    if (!firstStringUsed) {
+                        args[i] = pkg
+                        firstStringUsed = true
+                    }
+                }
+
+                Int::class.javaPrimitiveType -> {
+                    if (!firstIntUsed) {
+                        args[i] = uid
+                        firstIntUsed = true
+                    } else {
+                        args[i] = 0
+                    }
+                }
+
+                Boolean::class.javaPrimitiveType -> args[i] = false
+            }
+        }
+        return args
+    }
+
+    override fun getClipboardText(): String? {
+        return try {
+            val (iClipboard, pkg) = resolveClipboardService() ?: return null
+            val method = iClipboard.javaClass.methods.firstOrNull {
+                it.name == "getPrimaryClip"
+            } ?: return null
+            val args = fillClipboardArgs(method.parameterTypes, pkg, getCurrentUserId())
+            val clip = method.invoke(iClipboard, *args) as? android.content.ClipData ?: return ""
+            if (clip.itemCount <= 0) return ""
+            clip.getItemAt(0).coerceToText(systemContext)?.toString() ?: ""
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    override fun setClipboardText(text: String?) {
+        try {
+            val (iClipboard, pkg) = resolveClipboardService() ?: return
+            val method = iClipboard.javaClass.methods.firstOrNull {
+                it.name == "setPrimaryClip" &&
+                        it.parameterTypes.firstOrNull() == android.content.ClipData::class.java
+            } ?: return
+            val clip = android.content.ClipData.newPlainText("text", text ?: "")
+            val args = fillClipboardArgs(method.parameterTypes, pkg, getCurrentUserId(), clip)
+            method.invoke(iClipboard, *args)
+        } catch (_: Exception) {
+        }
+    }
+
+    @Synchronized
+    override fun pasteShortcut(displayId: Int) {
+        pressKeyCombo(intArrayOf(KeyEvent.KEYCODE_CTRL_LEFT, KeyEvent.KEYCODE_A), displayId)
+        pressKeyCombo(intArrayOf(KeyEvent.KEYCODE_CTRL_LEFT, KeyEvent.KEYCODE_V), displayId)
     }
 
     /**
@@ -225,9 +334,6 @@ class InputControlService : IInputControl.Stub() {
                 // Android 14+：userActivity(displayId, eventTime, event, flags)
                 // event = 0 (WINDOW_TOUCH), flags = 0
                 userActivityMethod.invoke(pm, displayId, now, 0, 0)
-            } else {
-                // Android 13-：userActivity(eventTime, event, flags)
-                userActivityMethod.invoke(pm, now, 0, 0)
             }
         } catch (_: Exception) {
         }
@@ -296,19 +402,12 @@ class InputControlService : IInputControl.Stub() {
     private fun doInject(event: InputEvent, displayId: Int) {
         trySetDisplayId(event, displayId)
         runCatching {
-            val targetInstance = if (Build.VERSION.SDK_INT >= 34) {
-                Class.forName("android.hardware.input.InputManagerGlobal").getMethod("getInstance")
-                    .invoke(null)
-            } else {
-                inputManagerInstance
-            }
-
-            val method = targetInstance.javaClass.methods.firstOrNull {
+            val method = inputManagerInstance.javaClass.methods.firstOrNull {
                 it.name == "injectInputEvent" && it.parameterTypes.size == 2
             } ?: throw NoSuchMethodException("未找到 injectInputEvent 方法")
 
             method.isAccessible = true
-            method.invoke(targetInstance, event, INJECT_MODE_WAIT_FOR_RESULT)
+            method.invoke(inputManagerInstance, event, INJECT_MODE_WAIT_FOR_RESULT)
         }.onFailure {
             it.printStackTrace()
         }
@@ -513,18 +612,41 @@ class InputControlService : IInputControl.Stub() {
         }
     }
 
+    private fun getDisplayLogicalSize(displayId: Int): Pair<Int, Int>? {
+        return try {
+            val dmgClass = Class.forName("android.hardware.display.DisplayManagerGlobal")
+            val dmgInstance = dmgClass.getMethod("getInstance").invoke(null)
+            val displayInfo = dmgClass.getMethod("getDisplayInfo", Int::class.javaPrimitiveType)
+                .invoke(dmgInstance, displayId) ?: return null
+            val w = displayInfo.javaClass.getDeclaredField("logicalWidth").getInt(displayInfo)
+            val h = displayInfo.javaClass.getDeclaredField("logicalHeight").getInt(displayInfo)
+            if (w > 0 && h > 0) w to h else null
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun resolveCaptureSize(displayId: Int): Pair<Int, Int> {
+        if (displayId > 0) {
+            getDisplayLogicalSize(displayId)?.let { return it }
+            vdController.getSize(displayId)?.let { return it }
+        }
+        return width to height
+    }
+
     @SuppressLint("BlockedPrivateApi")
     override fun captureScreen(displayId: Int): ParcelFileDescriptor? {
         return try {
-            val bitmap = captureLiveDisplay(displayId, width, height)
+            val (captureW, captureH) = resolveCaptureSize(displayId)
+            val bitmap = captureLiveDisplay(displayId, captureW, captureH)
             val bos = ByteArrayOutputStream(1048576)
             val bytes: ByteArray?
             if (bitmap == null) return null
             bos.use { bos ->
                 val originalWidth = bitmap.width
                 val originalHeight = bitmap.height
-                val targetWidth = (originalWidth * densityDpi / 720)
-                val targetHeight = (originalHeight * densityDpi / 720)
+                val targetWidth = (originalWidth * densityDpi / 720).coerceAtLeast(1)
+                val targetHeight = (originalHeight * densityDpi / 720).coerceAtLeast(1)
 
                 val softwareBitmap = bitmap.copy(Bitmap.Config.ARGB_8888, false)
                 bitmap.recycle()

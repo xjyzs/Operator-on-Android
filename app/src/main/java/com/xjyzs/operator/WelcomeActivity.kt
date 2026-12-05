@@ -73,7 +73,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.xjyzs.operator.ui.theme.OperatorTheme
 import com.xjyzs.operator.utils.data.SharedState
 import com.xjyzs.operator.utils.execute.ShellExecutor
-import com.xjyzs.operator.utils.execute.ShellType
+import com.xjyzs.operator.utils.verifyShellAccess
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -118,31 +118,8 @@ fun WelcomeUI() {
 
     val checkPermissions: suspend () -> Unit = {
         checkMutex.withLock {
-            val targetType = if (useShizuku == 1) ShellType.SHIZUKU else ShellType.ROOT
             val executor = ShellExecutor.getInstance()
-            executor.close()
-            executor.setShellType(targetType)
-            shellPermission = false
-
-            try {
-                if (targetType == ShellType.SHIZUKU) {
-                    var retries = 0
-                    while (!Shizuku.pingBinder() && retries < 10) {
-                        delay(200.milliseconds)
-                        retries++
-                    }
-                }
-
-                val result = executor.execute("id")
-                if (result.isSuccess && (result.stdout.contains("uid=0") || result.stdout.contains("uid=2000") || result.stdout.contains(
-                        "shell"
-                    ) || result.stdout.contains("root"))
-                ) {
-                    shellPermission = true
-                }
-            } catch (e: Exception) {
-                e.printStackTrace()
-            }
+            shellPermission = verifyShellAccess(executor, useShizuku == 1)
 
             overlayPermission = Settings.canDrawOverlays(context)
 

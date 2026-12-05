@@ -33,16 +33,12 @@ object RemoteServiceLauncher {
     }
 
     fun getServiceBinder(): IBinder? {
-        return runCatching {
-            Class.forName("android.os.ServiceManager").getMethod("getService", String::class.java)
-                .invoke(null, InputControlService.SERVICE_NAME) as? IBinder
-        }.getOrNull()
+        return BinderProvider.remoteBinder?.takeIf { it.isBinderAlive }
     }
 
     fun isServiceAlive(): Boolean {
         return runCatching {
             val binder = getServiceBinder() ?: return false
-            if (!binder.isBinderAlive) return false
             IInputControl.Stub.asInterface(binder).ping()
         }.getOrDefault(false)
     }

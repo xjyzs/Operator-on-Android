@@ -7,7 +7,6 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Looper
 import android.os.Vibrator
-import android.os.VibratorManager
 import android.provider.Settings
 import android.util.DisplayMetrics
 import android.view.WindowManager
@@ -124,7 +123,6 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.edit
-import androidx.core.net.toUri
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -150,11 +148,13 @@ import com.xjyzs.operator.utils.data.SharedState
 import com.xjyzs.operator.utils.data.SharedState.apiPref
 import com.xjyzs.operator.utils.execute.CPUFreq
 import com.xjyzs.operator.utils.execute.ShellExecutor
-import com.xjyzs.operator.utils.execute.ShellType
 import com.xjyzs.operator.utils.getCachedInstalledApps
 import com.xjyzs.operator.utils.getInstalledApps
+import com.xjyzs.operator.utils.getVibrator
+import com.xjyzs.operator.utils.openAdbKeyboardDownload
 import com.xjyzs.operator.utils.preloadAppsInBackground
 import com.xjyzs.operator.utils.restoreImeOnLaunch
+import com.xjyzs.operator.utils.verifyShellAccess
 import com.xjyzs.operator.utils.ui.AppSelectorDialog
 import com.xjyzs.operator.utils.ui.ChatAutoScrollEffect
 import com.xjyzs.operator.utils.ui.ChatAutoScrollState
@@ -168,7 +168,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import rikka.shizuku.Shizuku
 import java.util.Locale
 import kotlin.time.Duration.Companion.milliseconds
 
@@ -191,6 +190,23 @@ data class SessionItem(
     val id: Long, val title: String
 )
 
+internal fun extractSessionTitle(raw: String): String {
+    val parsed = parseContent(raw).userTask
+    if (parsed.isNotBlank()) return parsed
+    val clean = raw.replace("\n", " ").trim()
+    return if (clean.length > 20) clean.take(20) + "..." else clean
+}
+
+internal fun resolveSessionTitle(
+    customTitle: String?,
+    firstUserMessage: String?,
+    defaultNewTitle: String
+): String = when {
+    !customTitle.isNullOrBlank() -> customTitle
+    !firstUserMessage.isNullOrBlank() -> extractSessionTitle(firstUserMessage)
+    else -> defaultNewTitle
+}
+
 @SuppressLint("BatteryLife")
 @Composable
 fun MainUI() {
@@ -200,14 +216,7 @@ fun MainUI() {
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
 
-    val vibrator = remember {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            val vm = context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager
-            vm?.defaultVibrator ?: (context.getSystemService(Context.VIBRATOR_SERVICE) as Vibrator)
-        } else {
-            context.getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
-        }
-    }
+    val vibrator = remember { getVibrator(context) }
 
     val executor = remember { ShellExecutor.getInstance() }
     val sessionTitlesPref =
@@ -297,30 +306,9 @@ fun MainUI() {
 
     LaunchedEffect(Unit) {
         val useShizuku = apiPref.getBoolean("useShizuku", false)
-        val targetType = if (useShizuku) ShellType.SHIZUKU else ShellType.ROOT
-        executor.close()
-        executor.setShellType(targetType)
-        var hasShell = false
-
-        try {
-            if (targetType == ShellType.SHIZUKU) {
-                var retries = 0
-                while (!Shizuku.pingBinder() && retries < 10) {
-                    delay(200.milliseconds)
-                    retries++
-                }
-            }
-            val result = executor.execute("id")
-            if (result.isSuccess && (result.stdout.contains("uid=0") || result.stdout.contains("uid=2000") || result.stdout.contains(
-                    "shell"
-                ) || result.stdout.contains("root"))
-            ) hasShell = true
-
-            if (hasShell) scope.launch {
-                CPUFreq.init()
-            }
-        } catch (e: Exception) {
-            e.printStackTrace()
+        val hasShell = verifyShellAccess(executor, useShizuku)
+        if (hasShell) scope.launch {
+            CPUFreq.init()
         }
 
         if (!hasShell) {
@@ -371,34 +359,31 @@ fun MainUI() {
         }
     }
 
+    fun notifyAiAnswering() {
+        Toast.makeText(
+            context,
+            context.getString(R.string.ai_answering),
+            Toast.LENGTH_SHORT
+        ).show()
+    }
+
+    val defaultNewTitle = stringResource(R.string.new_conversation)
     val refreshSessions: suspend () -> Unit = {
         val (ids, firstMsgsMap) = withContext(Dispatchers.IO) {
             ChatRepository.getAllSessionIds() to ChatRepository.getAllSessionFirstUserMessages()
         }
-        val defaultNew = context.getString(R.string.new_conversation)
         val items = withContext(Dispatchers.IO) {
             ids.map { id ->
                 val custom = sessionTitlesPref.getString("title_$id", null)
                 val firstMsg = firstMsgsMap[id]
-                val title = if (!custom.isNullOrBlank()) {
-                    custom
-                } else if (!firstMsg.isNullOrBlank()) {
-                    val parsed = parseContent(firstMsg).userTask
-                    if (parsed.isNotBlank()) parsed
-                    else {
-                        val clean = firstMsg.replace("\n", " ").trim()
-                        if (clean.length > 20) clean.take(20) + "..." else clean
-                    }
-                } else {
-                    "$defaultNew $id"
-                }
-                SessionItem(id, title)
+                SessionItem(id, resolveSessionTitle(custom, firstMsg, defaultNewTitle))
             }
         }
         sessionsList = items
     }
 
-    LaunchedEffect(shouldComposeLeftDrawer, currentSessionId, messages.size) {
+    val firstUserMsgText = messages.firstOrNull { it.role == Role.USER }?.text
+    LaunchedEffect(shouldComposeLeftDrawer, currentSessionId, messages.size, firstUserMsgText) {
         if (shouldComposeLeftDrawer) {
             refreshSessions()
         }
@@ -408,24 +393,12 @@ fun MainUI() {
         autoScrollState.shouldAutoScroll = true
     }
 
-    val firstUserMsgText = messages.firstOrNull { it.role == Role.USER }?.text
     val currentSessionTitle by remember(
-        currentSessionId, sessionsList, firstUserMsgText, titleRefreshTick
+        currentSessionId, firstUserMsgText, titleRefreshTick, defaultNewTitle
     ) {
         derivedStateOf {
             val custom = sessionTitlesPref.getString("title_$currentSessionId", null)
-            if (!custom.isNullOrBlank()) {
-                custom
-            } else {
-                sessionsList.find { it.id == currentSessionId }?.title
-                    ?: firstUserMsgText?.takeIf { it.isNotBlank() }?.let { raw ->
-                        val parsed = parseContent(raw).userTask
-                        parsed.ifBlank {
-                            val clean = raw.replace("\n", " ").trim()
-                            if (clean.length > 20) clean.take(20) + "..." else clean
-                        }
-                    } ?: ""
-            }
+            resolveSessionTitle(custom, firstUserMsgText, defaultNewTitle)
         }
     }
 
@@ -469,17 +442,7 @@ fun MainUI() {
         AlertDialog(
             onDismissRequest = { imeDialog = false },
             confirmButton = {
-                TextButton({
-                    try {
-                        val intent = Intent(
-                            Intent.ACTION_VIEW,
-                            "https://github.com/senzhk/ADBKeyBoard/releases/tag/v2.5-dev".toUri()
-                        ).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
-                        context.startActivity(intent)
-                        context.sendBroadcast(Intent("ACTION_KILL_SELF"))
-                    } catch (_: Exception) {
-                    }
-                }) { Text(stringResource(R.string.confirm)) }
+                TextButton({ openAdbKeyboardDownload(context) }) { Text(stringResource(R.string.confirm)) }
             },
             title = { Text(stringResource(R.string.adb_keyboard_required_title)) },
             text = { Text(stringResource(R.string.adb_keyboard_required_desc)) })
@@ -657,11 +620,7 @@ fun MainUI() {
                                                 leftDrawerState.close()
                                                 if (sid != currentSessionId) {
                                                     if (AgentController.runningState.value != RunningState.STOP) {
-                                                        Toast.makeText(
-                                                            context,
-                                                            context.getString(R.string.ai_answering),
-                                                            Toast.LENGTH_SHORT
-                                                        ).show()
+                                                        notifyAiAnswering()
                                                     } else {
                                                         editingMessage = null
                                                         autoScrollState.shouldAutoScroll = true
@@ -672,11 +631,7 @@ fun MainUI() {
                                         },
                                         onNewSession = {
                                             if (AgentController.runningState.value != RunningState.STOP) {
-                                                Toast.makeText(
-                                                    context,
-                                                    context.getString(R.string.ai_answering),
-                                                    Toast.LENGTH_SHORT
-                                                ).show()
+                                                notifyAiAnswering()
                                             } else {
                                                 scope.launch {
                                                     leftDrawerState.close()
@@ -721,11 +676,7 @@ fun MainUI() {
                             },
                             onEditMessage = { msg, taskText ->
                                 if (AgentController.runningState.value == RunningState.RUNNING || AgentController.runningState.value == RunningState.CONNECTING) {
-                                    Toast.makeText(
-                                        context,
-                                        context.getString(R.string.ai_answering),
-                                        Toast.LENGTH_SHORT
-                                    ).show()
+                                    notifyAiAnswering()
                                 } else {
                                     editingMessage = msg
                                     inputMsg = TextFieldValue(
@@ -737,11 +688,7 @@ fun MainUI() {
                             },
                             onSwitchBranch = { msgId, delta ->
                                 if (AgentController.runningState.value == RunningState.RUNNING || AgentController.runningState.value == RunningState.CONNECTING) {
-                                    Toast.makeText(
-                                        context,
-                                        context.getString(R.string.ai_answering),
-                                        Toast.LENGTH_SHORT
-                                    ).show()
+                                    notifyAiAnswering()
                                 } else {
                                     if (AgentController.runningState.value == RunningState.TAKE_OVER) {
                                         AgentController.stop()
@@ -1470,10 +1417,10 @@ fun MainScaffold(
                             }
                         }
                         Spacer(Modifier.size(8.dp))
-                        val actionDesc = when (runningState) {
-                            RunningState.STOP -> stringResource(R.string.send)
-                            RunningState.RUNNING -> stringResource(R.string.stop)
-                            else -> stringResource(R.string.stop)
+                        val actionDesc = if (runningState == RunningState.STOP) {
+                            stringResource(R.string.send)
+                        } else {
+                            stringResource(R.string.stop)
                         }
                         Box(
                             modifier = Modifier
@@ -1553,16 +1500,23 @@ fun FullscreenVirtualScreen(
     onClose: () -> Unit
 ) {
     val context = LocalContext.current
-    val metrics = remember {
+    val configuration = androidx.compose.ui.platform.LocalConfiguration.current
+    val metrics = remember(configuration) {
         val dm = DisplayMetrics()
         val wm = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) context.display.getRealMetrics(dm)
         else wm.defaultDisplay.getRealMetrics(dm)
         dm
     }
-    val physicalWidth = metrics.widthPixels
-    val physicalHeight = metrics.heightPixels
-    val physicalDpi = metrics.densityDpi
+    val hasActiveVd = InputControlUtils.displayId != -1 &&
+            DisplayMetricsStore.vdWidth > 0 && DisplayMetricsStore.vdHeight > 0
+    val targetWidth = if (hasActiveVd) DisplayMetricsStore.vdWidth else metrics.widthPixels
+    val targetHeight = if (hasActiveVd) DisplayMetricsStore.vdHeight else metrics.heightPixels
+    val targetDpi = if (hasActiveVd && DisplayMetricsStore.densityDpi > 0) {
+        DisplayMetricsStore.densityDpi
+    } else {
+        metrics.densityDpi
+    }
 
     DisposableEffect(Unit) {
         val window = (context as ComponentActivity).window
@@ -1588,9 +1542,9 @@ fun FullscreenVirtualScreen(
     ) {
         VirtualDisplayViewer(
             modifier = Modifier.fillMaxSize(),
-            width = physicalWidth,
-            height = physicalHeight,
-            densityDpi = physicalDpi,
+            width = targetWidth,
+            height = targetHeight,
+            densityDpi = targetDpi,
         )
     }
 }

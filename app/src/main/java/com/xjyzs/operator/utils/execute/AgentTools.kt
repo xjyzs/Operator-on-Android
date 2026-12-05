@@ -1,49 +1,72 @@
 package com.xjyzs.operator.utils.execute
 
 object AgentTools {
-    private val num = mapOf("type" to "number")
     private val str = mapOf("type" to "string")
 
-    private fun fn(name: String, desc: String, props: Map<String, Any> = emptyMap()) = mapOf(
+    private fun fn(
+        name: String,
+        desc: String,
+        props: Map<String, Any> = emptyMap(),
+        required: List<String> = props.keys.toList()
+    ) = mapOf(
         "type" to "function", "function" to mapOf(
             "name" to name, "description" to desc, "parameters" to mapOf(
-                "type" to "object", "properties" to props, "required" to props.keys.toList()
+                "type" to "object", "properties" to props, "required" to required
             )
         )
     )
 
     val all = listOf(
-        fn("tap", "点击", mapOf("x" to num, "y" to num, "intent" to str)),
-        fn(
-            "swipe",
-            "从起点滑动到终点",
-            mapOf("x1" to num, "y1" to num, "x2" to num, "y2" to num, "intent" to str)
-        ),
-        fn(
-            "swipe_until", "多次滑动屏幕,直至屏幕上出现指定文本,需要screen_layout能获取文字", mapOf(
-                "x1" to num,
-                "y1" to num,
-                "x2" to num,
-                "y2" to num,
-                "text" to str,
-                "max_swipes" to num,
-                "intent" to str
+        mapOf(
+            "type" to "function", "function" to mapOf(
+                "name" to "ui_js", "description" to """
+                    Run async JavaScript to control the Android UI. End the script when you need to see a new screen.
+                    If `ui.observe()` is not called, `<ui>` and a screenshot are automatically provided in the next user message after execution.
+                    Calling `ui.observe(opts?)` immediately captures the current screen.
+                    Example: `await ui.tap([750, 675]); await ui.wait(2);`
+                    ```typescript
+                    type Vec2 = [x: number, y: number]; // normalized 0~999
+                    type KeyInput = "enter" | "back" | string | number; // key name, Android keycode, or combo like "ctrl+c"
+                    type ObserveOpts = {
+                      /** auto(default): diff(+/-/~) on small change, full on big change. If you want to poll, pass "full" */
+                      ui?: "auto" | "diff" | "full" | "none"; 
+                      screenshot?: boolean;
+                      ruler?: boolean; // draw grid on screenshot to help locating, default false
+                    };
+                    // Invalid arguments, missing node/app, or non-accessible screens throw an Error
+                    // Only `getIdByText` (null), `getIdsByText` ([]), `swipeUntil` (false), `swipeToEdge` (false), and `wait(..., untilText)` (false) return a miss value without throwing.
+                    declare const ui: {
+                      getIdByText(text: string, exact?: boolean): Promise<number | null>;
+                      getIdsByText(text: string, exact?: boolean): Promise<number[]>;
+                      tapNode(id: number, opts?: { count?: number; holdSec?: number; expect?: string }): Promise<void>; // if expect is set, throws if current node text !== expect
+                      tap(pos: Vec2, opts?: { count?: number; holdSec?: number }): Promise<void>;
+                      swipe(from: Vec2, to: Vec2, overrideDurationMs?: number): Promise<void>; // omit for auto
+                      swipeUntil(from: Vec2, to: Vec2, text: string, maxSwipes?: number): Promise<boolean>;
+                      swipeToEdge(from: Vec2, to: Vec2, maxSwipes?: number): Promise<boolean>; // default maxSwipes = 20
+                      type(text: string, clear?: boolean): Promise<void>; // clear defaults to true (clears field before typing)
+                      key(key: KeyInput | KeyInput[]): Promise<void>;
+                      launch(app: string): Promise<void>;
+                      forceStop(app: string): Promise<void>;
+                      openUrl(url: string): Promise<void>;
+                      getClipboard(): Promise<string>;
+                      setClipboard(text: string): Promise<void>;
+                      wait(seconds: number, untilText?: string): Promise<void>; // wait until the keyword appear in <ui>
+                      observe(opts?: ObserveOpts): Promise<string>;
+                    };
+                    ```
+                """.trimIndent(), "parameters" to mapOf(
+                    "type" to "object", "properties" to mapOf(
+                        "code" to mapOf(
+                            "type" to "string",
+                            "description" to "Async JavaScript statements to execute."
+                        )
+                    ), "required" to listOf("code")
+                )
             )
-        ),
-        fn(
-            "tap_type_and_enter",
-            "清空指定坐标的文本框并输入文字,然后按执行键",
-            mapOf("x" to num, "y" to num, "text" to str)
-        ),
-        fn("type", "清空当前输入框并输入文字", mapOf("text" to str)),
-        fn("enter", "按执行键(即回车/搜索/发送等)"),
-        fn("launch", "启动应用", mapOf("app" to str)),
-        fn("open_url","用系统默认方式打开URL", mapOf("url" to str)),
-        fn("back", "返回", mapOf("intent" to str)),
-        fn("wait", "等待", mapOf("seconds" to num, "intent" to str)),
-        fn("long_press", "长按", mapOf("x" to num, "y" to num, "seconds" to num, "intent" to str)),
-        fn("double_tap", "双击", mapOf("x" to num, "y" to num, "intent" to str)),
-        fn("take_over", "遇到登录、验证码、支付等需要用户接管时调用", mapOf("reason" to str)),
-        fn("finish", "任务完成时调用", mapOf("message" to str)),
+        ), fn(
+            name = "take_over", desc = "Call the user for help", props = mapOf("reason" to str)
+        ), fn(
+            name = "finish", desc = "Finish the task", props = mapOf("message" to str)
+        )
     )
 }

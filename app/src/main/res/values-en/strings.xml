@@ -126,7 +126,7 @@
     <string name="start_using">Get Started </string>
 
     <!-- FloatingWindowService -->
-    <string name="cannot_get_screen_layout">Cannot get screen layout</string>
+
     <string name="app_list_permission_warning">App list permission not granted; some apps may not be launched or recognized</string>
     <string name="system_browser">System Browser</string>
     <string name="browser">Browser</string>

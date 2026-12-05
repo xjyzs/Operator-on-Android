@@ -126,7 +126,6 @@
     <string name="start_using">开始使用 </string>
     
     <!-- FloatingWindowService -->
-    <string name="cannot_get_screen_layout">无法获取屏幕布局</string>
     <string name="app_list_permission_warning">未授予读取应用列表权限，可能无法启动或识别所有应用</string>
     <string name="system_browser">系统浏览器</string>
     <string name="browser">浏览器</string>

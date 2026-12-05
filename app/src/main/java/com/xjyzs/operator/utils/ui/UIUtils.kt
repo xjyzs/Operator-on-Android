@@ -3,9 +3,6 @@ package com.xjyzs.operator.utils.ui
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
-import android.graphics.Canvas
-import android.graphics.drawable.BitmapDrawable
-import android.graphics.drawable.Drawable
 import android.os.Vibrator
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -73,7 +70,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.core.content.edit
-import androidx.core.graphics.createBitmap
 import com.google.gson.JsonParser
 import com.xjyzs.operator.R
 import com.xjyzs.operator.utils.AgentController
@@ -88,7 +84,6 @@ import com.xjyzs.operator.utils.data.BranchInfo
 import com.xjyzs.operator.utils.data.ChatMessage
 import com.xjyzs.operator.utils.data.DisplayMetricsStore
 import com.xjyzs.operator.utils.data.SharedState
-import com.xjyzs.operator.utils.data.SharedState.ime
 import com.xjyzs.operator.utils.data.ToolCall
 import com.xjyzs.operator.utils.execute.ShellExecutor
 import com.xjyzs.operator.utils.restoreImeOnLaunch
@@ -172,7 +167,7 @@ suspend fun mainButtonAction(
 fun parseContent(rawText: String): ParsedMessage {
     val userTaskRegex = Regex("<user_task>(.*?)</user_task>", RegexOption.DOT_MATCHES_ALL)
     val screenLayoutRegex =
-        Regex("<screen_layout>(.*?)</screen_layout>", RegexOption.DOT_MATCHES_ALL)
+        Regex("<(?:ui|screen_layout)>(.*?)</(?:ui|screen_layout)>", RegexOption.DOT_MATCHES_ALL)
 
     val userTask = userTaskRegex.find(rawText)?.groupValues?.get(1)?.trim().orEmpty()
     val screenLayout = screenLayoutRegex.find(rawText)?.groupValues?.get(1)?.trim().orEmpty()
@@ -406,7 +401,8 @@ fun AssistantReasoningItem(text: String, isMainScreen: Boolean = false) {
 fun ToolCallItem(call: ToolCall, result: String?, isMainScreen: Boolean = false) {
     if (call.name == "finish" || call.name == "take_over") {
         val args = runCatching { JsonParser.parseString(call.arguments).asJsonObject }.getOrNull()
-        val message = args?.get("message")?.asString
+        val message = (args?.get("message") ?: args?.get("reason"))
+            ?.takeIf { !it.isJsonNull && it.isJsonPrimitive }?.asString
         if (message != null) {
             Text(message)
             return
@@ -617,19 +613,6 @@ fun AppListItem(app: AppInfo, onClick: (() -> Unit)? = null) {
             )
         }
     }
-}
-
-fun Drawable.toComposeImageBitmap(): ImageBitmap {
-    if (this is BitmapDrawable && this.bitmap != null) {
-        return this.bitmap.asImageBitmap()
-    }
-    val width = if (intrinsicWidth > 0) intrinsicWidth else 100
-    val height = if (intrinsicHeight > 0) intrinsicHeight else 100
-    val bitmap = createBitmap(width, height)
-    val canvas = Canvas(bitmap)
-    setBounds(0, 0, canvas.width, canvas.height)
-    draw(canvas)
-    return bitmap.asImageBitmap()
 }
 
 @Stable

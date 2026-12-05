@@ -8,6 +8,10 @@ interface IInputControl {
     void upSync(int x, int y, int displayId);
     void pressImeAction(int displayId);
     void pasteShortcut(int displayId);
+    void pressKey(int keyCode, int displayId);
+    void pressKeyCombo(in int[] keyCodes, int displayId);
+    String getClipboardText();
+    void setClipboardText(String text);
 
     int createVirtualDisplay(in Surface surface, int width, int height, int densityDpi);
     void setVirtualDisplaySurface(int displayId, in Surface surface);

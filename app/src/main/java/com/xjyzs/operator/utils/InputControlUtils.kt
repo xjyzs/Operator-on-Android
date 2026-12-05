@@ -1,9 +1,7 @@
 package com.xjyzs.operator.utils
 
 import android.content.Context
-import android.graphics.Bitmap
 import android.graphics.PixelFormat
-import android.media.Image
 import android.media.ImageReader
 import android.os.Handler
 import android.os.Looper
@@ -11,8 +9,6 @@ import android.os.ParcelFileDescriptor
 import android.view.Surface
 import com.xjyzs.operator.remote.InputControlClient
 import com.xjyzs.operator.remote.RemoteServiceLauncher
-import java.util.concurrent.CountDownLatch
-import androidx.core.graphics.createBitmap
 import com.xjyzs.operator.utils.data.DisplayMetricsStore
 import kotlin.math.PI
 import kotlin.math.roundToInt
@@ -27,12 +23,6 @@ object InputControlUtils {
     var displayId: Int = -1
         private set
     private var backgroundReader: ImageReader? = null
-
-    // 截屏相关
-    @Volatile
-    private var screenshotRequest = false
-    private var screenshotBitmap: Bitmap? = null
-    private var screenshotLatch: CountDownLatch? = null
 
     suspend fun init(context: Context) {
         if (client?.isAlive == true) return
@@ -73,6 +63,20 @@ object InputControlUtils {
     }
 
     @Synchronized
+    fun pressKey(keyCode: Int, displayId: Int) {
+        client?.pressKey(keyCode, displayId)
+    }
+
+    @Synchronized
+    fun pressKeyCombo(keyCodes: IntArray, displayId: Int) {
+        client?.pressKeyCombo(keyCodes, displayId)
+    }
+
+    fun getClipboardText(): String? = getClient()?.getClipboardText()
+
+    fun setClipboardText(text: String): Boolean = getClient()?.setClipboardText(text)?.isSuccess == true
+
+    @Synchronized
     fun releaseVirtualDisplay(displayId: Int = this.displayId) {
         if (displayId != -1) {
             client?.releaseVirtualDisplay(displayId)
@@ -98,15 +102,7 @@ object InputControlUtils {
         backgroundReader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2).apply {
             setOnImageAvailableListener({ reader ->
                 try {
-                    val image = reader.acquireLatestImage()
-                    if (image != null) {
-                        if (screenshotRequest) {
-                            screenshotBitmap = imageToBitmap(image)
-                            screenshotRequest = false
-                            screenshotLatch?.countDown()
-                        }
-                        image.close()
-                    }
+                    reader.acquireLatestImage()?.close()
                 } catch (e: Exception) {
                     e.printStackTrace()
                 }
@@ -145,23 +141,6 @@ object InputControlUtils {
         if (displayId != -1 && backgroundReader != null) {
             client?.setVirtualDisplaySurface(displayId, backgroundReader!!.surface)
         }
-    }
-
-    private fun imageToBitmap(image: Image): Bitmap {
-        val plane = image.planes[0]
-        val buffer = plane.buffer
-        val pixelStride = plane.pixelStride
-        val rowStride = plane.rowStride
-        val rowPadding = rowStride - pixelStride * image.width
-        val bitmap = createBitmap(image.width + rowPadding / pixelStride, image.height)
-        bitmap.copyPixelsFromBuffer(buffer)
-        return if (rowPadding == 0) bitmap else Bitmap.createBitmap(
-            bitmap,
-            0,
-            0,
-            image.width,
-            image.height
-        )
     }
 
     fun swipe(
@@ -255,22 +234,6 @@ object InputControlUtils {
         upSync(curX, curY, displayId)
     }
 
-    fun doubleTap(x: Int, y: Int, displayId: Int) {
-        val random = Random.Default
-        val tap1X = x + random.nextInt(-2, 3)
-        val tap1Y = y + random.nextInt(-2, 3)
-        downSync(tap1X, tap1Y, displayId)
-        Thread.sleep(random.nextLong(45, 95))
-        upSync(tap1X, tap1Y, displayId)
-        // 点击间隔
-        Thread.sleep(random.nextLong(80, 150))
-        val tap2X = tap1X + random.nextInt(-3, 4)
-        val tap2Y = tap1Y + random.nextInt(-3, 4)
-        downSync(tap2X, tap2Y, displayId)
-        Thread.sleep(random.nextLong(45, 95))
-        upSync(tap2X, tap2Y, displayId)
-    }
-
     fun cubicBezier(t: Double, p0: Double, p1: Double, p2: Double, p3: Double): Double {
         val mt = 1.0 - t
         return mt * mt * mt * p0 +
@@ -297,7 +260,12 @@ object InputControlUtils {
     }
 
     fun captureScreen(displayId: Int): ParcelFileDescriptor? {
-        setSize(DisplayMetricsStore.currentWidth, DisplayMetricsStore.currentHeight)
+        val (w, h) = if (displayId > 0 && DisplayMetricsStore.vdWidth > 0 && DisplayMetricsStore.vdHeight > 0) {
+            DisplayMetricsStore.vdWidth to DisplayMetricsStore.vdHeight
+        } else {
+            DisplayMetricsStore.currentWidth to DisplayMetricsStore.currentHeight
+        }
+        setSize(w, h)
         return client?.captureScreen(displayId)
     }
 

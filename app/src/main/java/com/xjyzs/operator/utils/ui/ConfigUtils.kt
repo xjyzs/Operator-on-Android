@@ -140,17 +140,19 @@ fun SmallTextField(
             keyboardOptions = keyboardOptions,
             decorationBox = { innerTextField ->
                 Box(
-                    modifier = if (showFrame) {
-                        modifier
-                            .border(
-                                width = 1.dp,
-                                color = MaterialTheme.colorScheme.outline,
-                                shape = RoundedCornerShape(18.dp)
-                            )
-                            .padding(vertical = 5.dp, horizontal = 10.dp)
-                    } else {
-                        modifier.padding(vertical = 5.dp, horizontal = 10.dp)
-                    }
+                    modifier = Modifier
+                        .then(
+                            if (showFrame) {
+                                Modifier.border(
+                                    width = 1.dp,
+                                    color = MaterialTheme.colorScheme.outline,
+                                    shape = RoundedCornerShape(18.dp)
+                                )
+                            } else {
+                                Modifier
+                            }
+                        )
+                        .padding(vertical = 5.dp, horizontal = 10.dp)
                 ) {
                     if (value.isEmpty() && placeholder != null) {
                         placeholder()
