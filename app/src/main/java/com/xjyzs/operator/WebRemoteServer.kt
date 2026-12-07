@@ -7,6 +7,7 @@ package com.xjyzs.operator
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import com.xjyzs.operator.utils.RunningState
+import com.xjyzs.operator.utils.currentPrimaryLocale
 import com.xjyzs.operator.utils.data.ChatMessage
 import com.xjyzs.operator.utils.data.ChatRepository
 import com.xjyzs.operator.utils.data.SharedState
@@ -44,7 +45,6 @@ object RemoteBridge {
     val commands = MutableSharedFlow<RemoteCommand>(extraBufferCapacity = 32)
     val runningState = MutableStateFlow(RunningState.STOP)
     val serverRunning = mutableStateOf(false)
-    val serverUrl = mutableStateOf("")
     val port = mutableIntStateOf(31415)
 }
 
@@ -74,7 +74,6 @@ object WebRemoteServer {
         server.start(wait = false)
         engine = server.engine
         RemoteBridge.serverRunning.value = true
-        RemoteBridge.serverUrl.value = "http://${getLocalIp()}:$port"
         s.launch { messageLoop() }
         s.launch { screenshotLoop() }
         s.launch { RemoteBridge.runningState.collect { broadcast(stateJson(it)) } }
@@ -87,7 +86,6 @@ object WebRemoteServer {
         scope = null
         sessions.clear()
         RemoteBridge.serverRunning.value = false
-        RemoteBridge.serverUrl.value = ""
     }
 
     private suspend fun handleSession(session: io.ktor.websocket.WebSocketSession) {
@@ -168,14 +166,6 @@ object WebRemoteServer {
         return JSONObject().put("type", "messages").put("data", arr).toString()
     }
 
-    private fun getLocalIp(): String = try {
-        NetworkInterface.getNetworkInterfaces().asSequence()
-            .flatMap { it.inetAddresses.asSequence() }
-            .firstOrNull { !it.isLoopbackAddress && it is Inet4Address }?.hostAddress ?: "localhost"
-    } catch (_: Exception) {
-        "localhost"
-    }
-
     fun getAllUrls(): List<String> {
         val p = RemoteBridge.port.value
         if (p == 0) return emptyList()
@@ -218,7 +208,7 @@ private fun escapeHtml(s: String): String = s
 
 private fun buildHtmlPage(): String {
     val ctx = SharedState.appContext
-    val lang = ctx.resources.configuration.locales[0].language.takeIf { it.isNotBlank() } ?: "en"
+    val lang = ctx.currentPrimaryLocale().language.takeIf { it.isNotBlank() } ?: "en"
     val connectingText = escapeHtml(ctx.getString(R.string.web_remote_connecting))
     val inputHint = escapeHtml(ctx.getString(R.string.input_command_hint))
     val connectedJs = JSONObject.quote(ctx.getString(R.string.web_remote_connected))

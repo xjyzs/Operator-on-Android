@@ -286,6 +286,7 @@ private fun ConfigMainScreen(
                     overlayEnabled = it
                     apiPref.edit { putBoolean("overlayEnabled", it) }
                     context.sendBroadcast(Intent("ACTION_UPDATE_FLOATING_STATE").apply {
+                        setPackage(context.packageName)
                         putExtra("enabled", it)
                     })
                 }, vibrator

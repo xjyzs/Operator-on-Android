@@ -67,7 +67,6 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
@@ -151,7 +150,6 @@ import com.xjyzs.operator.utils.execute.ShellExecutor
 import com.xjyzs.operator.utils.getCachedInstalledApps
 import com.xjyzs.operator.utils.getInstalledApps
 import com.xjyzs.operator.utils.getVibrator
-import com.xjyzs.operator.utils.openAdbKeyboardDownload
 import com.xjyzs.operator.utils.preloadAppsInBackground
 import com.xjyzs.operator.utils.restoreImeOnLaunch
 import com.xjyzs.operator.utils.verifyShellAccess
@@ -223,7 +221,6 @@ fun MainUI() {
         remember { context.getSharedPreferences("session_titles", Context.MODE_PRIVATE) }
 
     var accessibilityDialog by remember { mutableStateOf(false) }
-    var imeDialog by remember { mutableStateOf(false) }
     var showUrlDialog by remember { mutableStateOf(false) }
     var showDialog by remember { mutableStateOf(false) }
     var showVirtualScreenPreview by remember { mutableStateOf(false) }
@@ -404,9 +401,9 @@ fun MainUI() {
 
     val handleMainButton: (String) -> Unit = { textToSend ->
         val editTarget = editingMessage
-        if (editTarget != null && textToSend.isBlank() && (runningState == RunningState.STOP || runningState == RunningState.TAKE_OVER)) {
-            // Do not allow sending empty text when editing a message
-        } else {
+        val canSend = editTarget == null || textToSend.isNotBlank() ||
+            (runningState != RunningState.STOP && runningState != RunningState.TAKE_OVER)
+        if (canSend) {
             scope.launch {
                 mainButtonAction(
                     textToSend, executor, context, {
@@ -436,16 +433,6 @@ fun MainUI() {
                 )
             )
         }, text = { Text(stringResource(R.string.accessibility_permission_text)) })
-    }
-
-    if (imeDialog) {
-        AlertDialog(
-            onDismissRequest = { imeDialog = false },
-            confirmButton = {
-                TextButton({ openAdbKeyboardDownload(context) }) { Text(stringResource(R.string.confirm)) }
-            },
-            title = { Text(stringResource(R.string.adb_keyboard_required_title)) },
-            text = { Text(stringResource(R.string.adb_keyboard_required_desc)) })
     }
 
     if (showUrlDialog) {
@@ -546,9 +533,11 @@ fun MainUI() {
                         DisplayMetricsStore.densityDpi
                     )
                 }
-                InputControlUtils.moveAppToDisplay(
-                    app.packageName, InputControlUtils.displayId
-                )
+                if (InputControlUtils.displayId > 0) {
+                    InputControlUtils.moveAppToDisplay(
+                        app.packageName, InputControlUtils.displayId
+                    )
+                }
             },
             isLoading = isLoadingApps
         )
@@ -1500,7 +1489,7 @@ fun FullscreenVirtualScreen(
     onClose: () -> Unit
 ) {
     val context = LocalContext.current
-    val configuration = androidx.compose.ui.platform.LocalConfiguration.current
+    val configuration = LocalConfiguration.current
     val metrics = remember(configuration) {
         val dm = DisplayMetrics()
         val wm = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager

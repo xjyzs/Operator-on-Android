@@ -5,12 +5,9 @@ import android.accessibilityservice.AccessibilityServiceInfo
 import android.annotation.SuppressLint
 import android.app.Notification
 import android.content.BroadcastReceiver
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
-import android.content.pm.PackageManager
 import android.graphics.PixelFormat
 import android.graphics.Rect
 import android.os.Build
@@ -41,7 +38,6 @@ import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import com.xjyzs.operator.ui.FloatingPanel
 import com.xjyzs.operator.ui.applyFloatingPanelPosition
 import com.xjyzs.operator.ui.theme.OperatorTheme
-import com.xjyzs.operator.utils.AgentController
 import com.xjyzs.operator.utils.InputControlUtils
 import com.xjyzs.operator.utils.MyLifecycleOwner
 import com.xjyzs.operator.utils.NotificationUtils
@@ -56,10 +52,13 @@ import com.xjyzs.operator.utils.execute.Thumb
 import com.xjyzs.operator.utils.execute.UIElement
 import com.xjyzs.operator.utils.execute.ensureAppsInit
 import com.xjyzs.operator.utils.execute.getAppName
+import com.xjyzs.operator.utils.execute.getClipboard
 import com.xjyzs.operator.utils.execute.getCurrentPkg
-import com.xjyzs.operator.utils.execute.preview
 import com.xjyzs.operator.utils.execute.screenshot
+import com.xjyzs.operator.utils.execute.setClipboard
 import com.xjyzs.operator.utils.execute.uiError
+import com.xjyzs.operator.utils.getApplicationInfoCompat
+import com.xjyzs.operator.utils.queryIntentActivitiesCompat
 import com.xjyzs.operator.utils.ui.FloatingOverlay
 import com.xjyzs.operator.utils.ui.setTouchThrough
 import kotlinx.coroutines.CoroutineScope
@@ -69,7 +68,6 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import org.json.JSONObject
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.system.exitProcess
 import kotlin.time.Duration.Companion.milliseconds
@@ -217,8 +215,7 @@ class FloatingWindowService : AccessibilityService() {
             captureAfterScreenshot: suspend () -> String,
             decodeThumb: suspend (String) -> Thumb?,
             hasVisualChange: suspend (Thumb?, String) -> Boolean,
-            delayMs: suspend (Long) -> Unit = { delay(it.milliseconds) },
-            recordNote: (String) -> Unit = { AgentController.recordToolNote(it) }
+            delayMs: suspend (Long) -> Unit = { delay(it.milliseconds) }
         ): Boolean {
             val (prefix, suffix) = extractQueryAffixes(text)
             val beforePrefixCount = countOccurrencesInLayout(beforeLayout, prefix)
@@ -234,7 +231,6 @@ class FloatingWindowService : AccessibilityService() {
                     val afterPrefixCount = countOccurrencesInLayout(afterLayout, prefix)
                     val afterSuffixCount = countOccurrencesInLayout(afterLayout, suffix)
                     if ((prefix.isNotEmpty() && afterPrefixCount > beforePrefixCount) || (suffix.isNotEmpty() && afterSuffixCount > beforeSuffixCount)) {
-                        recordNote("type(\"${text.preview()}\") ok")
                         return true
                     }
                 }
@@ -242,7 +238,6 @@ class FloatingWindowService : AccessibilityService() {
 
             val beforeThumb = decodeThumb(beforeScreenshot)
             if (beforeThumb == null) {
-                recordNote("Input attempted; verify on screen.")
                 return attempted
             }
 
@@ -255,7 +250,6 @@ class FloatingWindowService : AccessibilityService() {
             }
 
             if (changed) {
-                recordNote("Input attempted; verify on screen.")
                 return true
             }
 
@@ -297,9 +291,6 @@ class FloatingWindowService : AccessibilityService() {
 
         // 广播接收器
         val filter = IntentFilter().apply {
-            addAction("ACTION_SHOW_FLOATING")
-            addAction("ACTION_HIDE_FLOATING")
-            addAction("ACTION_ENABLE_TOUCH_THROUGH")
             addAction("ACTION_DISABLE_TOUCH_THROUGH")
             addAction("ACTION_KILL_SELF")
             addAction("ACTION_UPDATE_FLOATING_STATE")
@@ -432,7 +423,7 @@ class FloatingWindowService : AccessibilityService() {
             })
     }
 
-    private fun tryInputText(text: String, targetDisplayId: Int, clear: Boolean): Boolean {
+    private suspend fun tryInputText(text: String, targetDisplayId: Int, clear: Boolean): Boolean {
         // Android 13+
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             try {
@@ -459,7 +450,7 @@ class FloatingWindowService : AccessibilityService() {
             for (window in virtualWindows) {
                 val rootNode = window.root ?: continue
                 targetNode = findFocusedNodeManually(rootNode)
-                rootNode.recycle()
+                recycleCompat(rootNode)
 
                 if (targetNode != null) {
                     break
@@ -467,13 +458,13 @@ class FloatingWindowService : AccessibilityService() {
             }
         }
 
-        return try {
-            var success = false
+        var success = false
+        try {
             if (targetNode != null && (clear || !targetNode.isPassword)) {
                 val newText = if (clear) {
                     text
                 } else {
-                    val isShowingHint = Build.VERSION.SDK_INT >= 26 && targetNode.isShowingHintText
+                    val isShowingHint = targetNode.isShowingHintText
                     val existing = if (isShowingHint) "" else targetNode.text?.toString().orEmpty()
                     val selStart = targetNode.textSelectionStart
                     val selEnd = targetNode.textSelectionEnd
@@ -490,13 +481,14 @@ class FloatingWindowService : AccessibilityService() {
                 }
                 success = targetNode.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, arguments)
             }
-            if (!success) success = performPasteFallback(this, text, targetDisplayId, clear)
-            success
         } catch (_: Exception) {
-            performPasteFallback(this, text, targetDisplayId, clear)
         } finally {
-            targetNode?.recycle()
+            targetNode?.let { recycleCompat(it) }
         }
+        if (!success) {
+            success = performPasteFallback(this, text, targetDisplayId, clear)
+        }
+        return success
     }
 
     private fun findFocusedNodeManually(node: AccessibilityNodeInfo): AccessibilityNodeInfo? {
@@ -506,7 +498,7 @@ class FloatingWindowService : AccessibilityService() {
         for (i in 0 until node.childCount) {
             val child = node.getChild(i) ?: continue
             val found = findFocusedNodeManually(child)
-            child.recycle()
+            recycleCompat(child)
             if (found != null) {
                 return found
             }
@@ -514,17 +506,11 @@ class FloatingWindowService : AccessibilityService() {
         return null
     }
 
-    private fun performPasteFallback(
+    private suspend fun performPasteFallback(
         context: Context, text: String, targetDisplayId: Int, clear: Boolean = true
     ): Boolean {
-        val clipboard =
-            context.getSystemService(CLIPBOARD_SERVICE) as? ClipboardManager ?: return false
-
-        // 备份当前剪贴板
-        val previousClip = clipboard.primaryClip
-
-        val clip = ClipData.newPlainText("paste", text)
-        clipboard.setPrimaryClip(clip)
+        val previousClip = runCatching { getClipboard(context) }.getOrNull()
+        setClipboard(context, text)
         if (clear) {
             InputControlUtils.pasteShortcut(targetDisplayId)
         } else {
@@ -532,33 +518,17 @@ class FloatingWindowService : AccessibilityService() {
                 intArrayOf(KeyEvent.KEYCODE_CTRL_LEFT, KeyEvent.KEYCODE_V), targetDisplayId
             )
         }
-
-        // 还原剪贴板
+        delay(150.milliseconds)
         if (previousClip != null) {
-            clipboard.setPrimaryClip(previousClip)
+            runCatching { setClipboard(context, previousClip) }
         }
-
         return true
-    }
-
-    private fun updateOverlayTouchFlags(flags: Int) {
-        layoutParams.flags = flags
-        if (isViewAdded) {
-            try {
-                mWindowManager.updateViewLayout(mFloatingView, layoutParams)
-            } catch (_: Exception) {
-            }
-        }
     }
 
     @Suppress("DEPRECATION")
     private fun terminateService() {
         stopForeground(true)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-            disableSelf()
-        } else {
-            stopSelf()
-        }
+        disableSelf()
         killProcess(myPid())
         exitProcess(0)
     }
@@ -566,26 +536,22 @@ class FloatingWindowService : AccessibilityService() {
     private val showFloatingReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             val action = intent?.action ?: return
-            if (action == "ACTION_KILL_SELF") {
-                cleanup()
-                terminateService()
-            }
-            ensureOverlayInitialized()
-            if (!overlayInitialized) return
             when (action) {
-                "ACTION_SHOW_FLOATING" -> mFloatingView.visibility = View.VISIBLE
-                "ACTION_HIDE_FLOATING" -> mFloatingView.visibility = View.GONE
-                "ACTION_ENABLE_TOUCH_THROUGH" -> {
-                    setTouchThrough(mFloatingView, true)
-                    updateOverlayTouchFlags(layoutParams.flags or FLAG_NOT_TOUCHABLE)
+                "ACTION_KILL_SELF" -> {
+                    cleanup()
+                    terminateService()
+                    return
                 }
 
                 "ACTION_DISABLE_TOUCH_THROUGH" -> {
-                    setTouchThrough(mFloatingView, false)
-                    updateOverlayTouchFlags(layoutParams.flags and FLAG_NOT_TOUCHABLE.inv())
+                    if (overlayInitialized) {
+                        setTouchThrough(mFloatingView, false)
+                    }
                 }
 
                 "ACTION_UPDATE_FLOATING_STATE" -> {
+                    ensureOverlayInitialized()
+                    if (!overlayInitialized) return
                     val enabled = intent.getBooleanExtra("enabled", true)
                     if (enabled) {
                         if (!isViewAdded) {
@@ -665,11 +631,7 @@ class FloatingWindowService : AccessibilityService() {
         if (fromRepo != null) names.add(fromRepo)
         try {
             val pm = packageManager
-            val appInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                pm.getApplicationInfo(pkg, PackageManager.ApplicationInfoFlags.of(0L))
-            } else {
-                pm.getApplicationInfo(pkg, 0)
-            }
+            val appInfo = pm.getApplicationInfoCompat(pkg)
             appInfo.loadLabel(pm).toString().trim().takeIf { it.isNotEmpty() }
                 ?.let { names.add(it) }
         } catch (_: Exception) {
@@ -680,11 +642,7 @@ class FloatingWindowService : AccessibilityService() {
                 addCategory(Intent.CATEGORY_LAUNCHER)
                 `package` = pkg
             }
-            val activities = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                pm.queryIntentActivities(intent, PackageManager.ResolveInfoFlags.of(0L))
-            } else {
-                pm.queryIntentActivities(intent, 0)
-            }
+            val activities = pm.queryIntentActivitiesCompat(intent)
             for (ri in activities) {
                 ri.loadLabel(pm).toString().trim().takeIf { it.isNotEmpty() }?.let { names.add(it) }
             }
@@ -732,10 +690,22 @@ class FloatingWindowService : AccessibilityService() {
         val rootNode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             val targetId = displayId ?: 0
             val displayWindows = windowsOnAllDisplays.get(targetId) ?: emptyList()
-            val appWindow =
-                displayWindows.find { it.type == AccessibilityWindowInfo.TYPE_APPLICATION && it.root != null }
-                    ?: displayWindows.firstOrNull { it.root != null }
-            appWindow?.root ?: if (targetId == 0) rootInActiveWindow else null
+            var appRoot: AccessibilityNodeInfo? = null
+            var fallbackRoot: AccessibilityNodeInfo? = null
+            for (w in displayWindows) {
+                val r = w.root ?: continue
+                if (w.type == AccessibilityWindowInfo.TYPE_APPLICATION) {
+                    appRoot = r
+                    break
+                }
+                if (fallbackRoot == null) fallbackRoot = r else recycleCompat(r)
+            }
+            if (appRoot != null) {
+                fallbackRoot?.let { recycleCompat(it) }
+                appRoot
+            } else {
+                fallbackRoot ?: if (targetId == 0) rootInActiveWindow else null
+            }
         } else {
             rootInActiveWindow
         } ?: return CapturedLayout(
@@ -744,13 +714,17 @@ class FloatingWindowService : AccessibilityService() {
 
         val w = width.coerceAtLeast(1)
         val h = height.coerceAtLeast(1)
-        val tree = buildTree(
-            rootNode,
-            null,
-            0,
-            BuildCtx(MAX_NODES, MAX_OFFSCREEN_NODES, MAX_INVISIBLE_NODES, cutLongTxt, w, h),
-            isRoot = true
-        ) ?: return CapturedLayout(emptyList(), false)
+        val tree = try {
+            buildTree(
+                rootNode,
+                null,
+                0,
+                BuildCtx(MAX_NODES, MAX_OFFSCREEN_NODES, MAX_INVISIBLE_NODES, cutLongTxt, w, h),
+                isRoot = true
+            )
+        } finally {
+            recycleCompat(rootNode)
+        } ?: return CapturedLayout(emptyList(), false)
 
         val minPx = (4 * resources.displayMetrics.density).toInt().coerceAtLeast(3)
         val elements = extractElements(tree, width, height, minPx, cutLongTxt)
@@ -916,9 +890,8 @@ class FloatingWindowService : AccessibilityService() {
         val isEditCls = cls.contains("EditText")
         val enabled = node.isEnabled
         val focusable = node.isFocusable
-        val showingHint = Build.VERSION.SDK_INT >= 26 && node.isShowingHintText
-        val hasHintOnly =
-            Build.VERSION.SDK_INT >= 26 && !node.hintText.isNullOrEmpty() && node.text.isNullOrEmpty()
+        val showingHint = node.isShowingHintText
+        val hasHintOnly = !node.hintText.isNullOrEmpty() && node.text.isNullOrEmpty()
         val inputType = node.inputType
 
         val roleDesc = cleanText(
@@ -984,34 +957,35 @@ class FloatingWindowService : AccessibilityService() {
                     } else null
 
                     val validRect = cRect != null && cRect.width() > 0 && cRect.height() > 0
-                    val isOffscreen = validRect && visibleRect(cRect!!, ctx.w, ctx.h) == null
-
-                    if (isOffscreen && inScrollHere && ctx.offscreenLeft > 0) {
-                        buildTree(
-                            c,
-                            u,
-                            depth + 1,
-                            ctx,
-                            inScroll = true,
-                            allowInvisibleOffscreen = true,
-                            childIndex = i
-                        )?.let { u.children.add(it) }
-                    } else if (validRect && !isOffscreen) {
-                        if (u.interactive && u.label.isEmpty() && (!ctx.cutLongTxt || u.hidden.length < 100)) {
-                            u.hidden = (u.hidden + " " + harvestLabel(
-                                c, cutLongTxt = ctx.cutLongTxt
-                            )).trim()
-                        }
-                        if (ctx.invisibleLeft > 0) {
+                    if (cRect != null && validRect) {
+                        val isOffscreen = visibleRect(cRect, ctx.w, ctx.h) == null
+                        if (isOffscreen && inScrollHere && ctx.offscreenLeft > 0) {
                             buildTree(
                                 c,
                                 u,
                                 depth + 1,
                                 ctx,
-                                inScroll = inScrollHere,
-                                allowInvisibleOnscreen = true,
+                                inScroll = true,
+                                allowInvisibleOffscreen = true,
                                 childIndex = i
                             )?.let { u.children.add(it) }
+                        } else if (!isOffscreen) {
+                            if (u.interactive && u.label.isEmpty() && (!ctx.cutLongTxt || u.hidden.length < 100)) {
+                                u.hidden = (u.hidden + " " + harvestLabel(
+                                    c, cutLongTxt = ctx.cutLongTxt
+                                )).trim()
+                            }
+                            if (ctx.invisibleLeft > 0) {
+                                buildTree(
+                                    c,
+                                    u,
+                                    depth + 1,
+                                    ctx,
+                                    inScroll = inScrollHere,
+                                    allowInvisibleOnscreen = true,
+                                    childIndex = i
+                                )?.let { u.children.add(it) }
+                            }
                         }
                     }
                 } else {
@@ -1053,7 +1027,7 @@ class FloatingWindowService : AccessibilityService() {
     }
 
     private fun ownLabel(n: AccessibilityNodeInfo, cutLongTxt: Boolean): String {
-        val showingHint = Build.VERSION.SDK_INT >= 26 && n.isShowingHintText
+        val showingHint = n.isShowingHintText
         if (n.isPassword && !n.text.isNullOrEmpty() && !showingHint) {
             val cleanedPwdText = cleanText(n.text, MAX_INTERACTIVE, cutLongTxt)
             if (hasReadableText(cleanedPwdText)) return "••••"
@@ -1073,26 +1047,19 @@ class FloatingWindowService : AccessibilityService() {
             }
         }
         val extras = n.extras
-        if (extras != null) {
-            c.add(extras.getCharSequence("androidx.view.accessibility.AccessibilityNodeInfoCompat.SUPPLEMENTAL_DESCRIPTION_KEY"))
-        }
-
-        if (Build.VERSION.SDK_INT >= 26) c.add(n.hintText)
-        if (extras != null) {
-            c.add(extras.getCharSequence("androidx.view.accessibility.AccessibilityNodeInfoCompat.HINT_TEXT_KEY"))
-        }
+        c.add(n.hintText)
         if (Build.VERSION.SDK_INT >= 28) {
             c.add(n.tooltipText); c.add(n.paneTitle)
         }
+        if (Build.VERSION.SDK_INT >= 30) c.add(n.stateDescription)
+        if (Build.VERSION.SDK_INT >= 34) c.add(n.containerTitle)
         if (extras != null) {
+            c.add(extras.getCharSequence("androidx.view.accessibility.AccessibilityNodeInfoCompat.SUPPLEMENTAL_DESCRIPTION_KEY"))
+            c.add(extras.getCharSequence("androidx.view.accessibility.AccessibilityNodeInfoCompat.HINT_TEXT_KEY"))
             c.add(extras.getCharSequence("androidx.view.accessibility.AccessibilityNodeInfoCompat.TOOLTIP_TEXT_KEY"))
             c.add(extras.getCharSequence("androidx.view.accessibility.AccessibilityNodeInfoCompat.PANE_TITLE_KEY"))
-        }
-        if (Build.VERSION.SDK_INT >= 30) c.add(n.stateDescription)
-        if (extras != null) {
             c.add(extras.getCharSequence("androidx.view.accessibility.AccessibilityNodeInfoCompat.STATE_DESCRIPTION_KEY"))
         }
-        if (Build.VERSION.SDK_INT >= 34) c.add(n.containerTitle)
 
         for (x in c) {
             val cleaned = cleanText(x, max, cutLongTxt)
@@ -1747,7 +1714,7 @@ class FloatingWindowService : AccessibilityService() {
         if (typeRank(e.type) > typeRank(prev.type)) {
             prev.type = e.type
             if (e.type == "Edit" && "edit" !in prev.flags && e.flags.isNotEmpty()) {
-                prev.flags = if (prev.flags.isEmpty()) e.flags else "${prev.flags},${e.flags}"
+                prev.flags = "${prev.flags},${e.flags}"
             }
         }
     }

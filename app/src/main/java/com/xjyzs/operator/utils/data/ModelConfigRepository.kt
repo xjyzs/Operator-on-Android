@@ -1,7 +1,6 @@
 package com.xjyzs.operator.utils.data
 
 import android.content.Context
-import androidx.core.content.edit
 import androidx.datastore.core.DataStore
 import androidx.datastore.core.Serializer
 import androidx.datastore.dataStore
@@ -23,7 +22,6 @@ import okhttp3.Request
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
-import java.net.URI
 import java.util.UUID
 
 val DEFAULT_REASONING_TIERS = listOf("off", "low", "medium", "high")

@@ -10,6 +10,9 @@ import androidx.core.net.toUri
 import com.xjyzs.operator.R
 import com.xjyzs.operator.utils.currentPrimaryLocale
 import com.xjyzs.operator.utils.ensurePackageMonitorRegistered
+import com.xjyzs.operator.utils.getInstalledApplicationsCompat
+import com.xjyzs.operator.utils.queryIntentActivitiesCompat
+import com.xjyzs.operator.utils.resolveActivityCompat
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -24,16 +27,9 @@ fun getDefaultLauncherPackage(context: Context): String? {
     val intent = Intent(Intent.ACTION_MAIN).apply {
         addCategory(Intent.CATEGORY_HOME)
     }
-
-    val resolveInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-        context.packageManager.resolveActivity(
-            intent, PackageManager.ResolveInfoFlags.of(PackageManager.MATCH_DEFAULT_ONLY.toLong())
-        )
-    } else {
-        context.packageManager.resolveActivity(intent, PackageManager.MATCH_DEFAULT_ONLY)
-    }
-
-    return resolveInfo?.activityInfo?.packageName
+    return context.packageManager
+        .resolveActivityCompat(intent, PackageManager.MATCH_DEFAULT_ONLY)
+        ?.activityInfo?.packageName
 }
 
 private val APP_PACKAGES = ConcurrentHashMap<String, String>()
@@ -79,16 +75,9 @@ private val APP_PACKAGES_SPECIAL = linkedMapOf(
 
 fun getDefaultBrowserPackage(context: Context): String? {
     val intent = Intent(Intent.ACTION_VIEW, "https://example.com".toUri())
-    val packageManager = context.packageManager
-
-    val resolveInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-        packageManager.resolveActivity(
-            intent, PackageManager.ResolveInfoFlags.of(PackageManager.MATCH_DEFAULT_ONLY.toLong())
-        )
-    } else {
-        packageManager.resolveActivity(intent, PackageManager.MATCH_DEFAULT_ONLY)
-    }
-    return resolveInfo?.activityInfo?.packageName?.takeIf { it != "android" }
+    return context.packageManager
+        .resolveActivityCompat(intent, PackageManager.MATCH_DEFAULT_ONLY)
+        ?.activityInfo?.packageName?.takeIf { it != "android" }
 }
 
 fun getPackageName(appName: String): String? {
@@ -123,8 +112,6 @@ suspend fun ensureAppsInit(context: Context) {
         val lockedLocaleTag = currentLocaleTag(context)
         if (!appsInitialized || initializedLocaleTag != lockedLocaleTag) {
             init(context)
-            initializedLocaleTag = lockedLocaleTag
-            appsInitialized = true
         }
     }
 }
@@ -156,24 +143,13 @@ suspend fun init(context: Context) {
             registerInto(newAppPackages, appName, packageName)
         }
 
-        val installedApps = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            pm.getInstalledApplications(PackageManager.ApplicationInfoFlags.of(0L))
-        } else {
-            pm.getInstalledApplications(0)
-        }
+        val installedApps = pm.getInstalledApplicationsCompat()
         val launcherIntent = Intent(Intent.ACTION_MAIN).apply {
             addCategory(Intent.CATEGORY_LAUNCHER)
         }
 
         val resolvedEntries: List<ResolvedAppEntry> = if (installedApps.size < 5) {
-            val launcherApps = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                pm.queryIntentActivities(
-                    launcherIntent,
-                    PackageManager.ResolveInfoFlags.of(PackageManager.MATCH_ALL.toLong())
-                )
-            } else {
-                pm.queryIntentActivities(launcherIntent, PackageManager.MATCH_ALL)
-            }
+            val launcherApps = pm.queryIntentActivitiesCompat(launcherIntent, PackageManager.MATCH_ALL)
 
             if (launcherApps.isEmpty()) {
                 emptyList()
@@ -212,11 +188,7 @@ suspend fun init(context: Context) {
             }
         } else {
             val launcherPackages = runCatching {
-                val infos = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    pm.queryIntentActivities(launcherIntent, PackageManager.ResolveInfoFlags.of(0L))
-                } else {
-                    pm.queryIntentActivities(launcherIntent, 0)
-                }
+                val infos = pm.queryIntentActivitiesCompat(launcherIntent)
                 infos.mapNotNullTo(HashSet(infos.size)) { it.activityInfo?.packageName }
             }.getOrDefault(emptySet())
 

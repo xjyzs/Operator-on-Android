@@ -15,11 +15,13 @@ class InputControlClient private constructor(
                     return try {
                         val service = IInputControl.Stub.asInterface(binder)
                         InputControlClient(service, binder)
-                    } catch (e: Exception) {
+                    } catch (_: Exception) {
                         null
                     }
                 }
-                Thread.sleep(delayMs)
+                if (attempt < retries - 1 && delayMs > 0) {
+                    Thread.sleep(delayMs)
+                }
             }
             return null
         }
@@ -83,9 +85,8 @@ class InputControlClient private constructor(
     fun moveAppToDisplay(packageName: String, displayId: Int) =
         runCatching { service.moveAppToDisplay(packageName, displayId) }
 
-    fun setSize(width: Int, height: Int) {
-        service.setSize(width, height)
-    }
+    fun setSize(width: Int, height: Int) =
+        runCatching { service.setSize(width, height) }
 
     fun captureScreen(displayId: Int) =
         runCatching { service.captureScreen(displayId) }.getOrNull()

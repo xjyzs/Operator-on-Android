@@ -28,4 +28,9 @@ object DisplayMetricsStore {
     val currentWidth: Int get()=appContext.resources.displayMetrics.widthPixels
 
     val currentHeight: Int get()=appContext.resources.displayMetrics.heightPixels
+
+    fun screenshotPxPerDp(dpi: Int = densityDpi): Float {
+        val safeDpi = dpi.takeIf { it > 0 } ?: 480
+        return ((safeDpi / 160f) * (safeDpi / 720f)).coerceAtLeast(0.5f)
+    }
 }

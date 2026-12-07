@@ -35,7 +35,7 @@ import com.xjyzs.operator.utils.execute.UiJsExecutor
 import com.xjyzs.operator.utils.execute.ensureAppsInit
 import com.xjyzs.operator.utils.execute.formatObservationToolNote
 import com.xjyzs.operator.utils.execute.getAppName
-import com.xjyzs.operator.utils.execute.getCurrentPkg
+import com.xjyzs.operator.utils.execute.getCurrentPkgOrNull
 import com.xjyzs.operator.utils.execute.getDefaultLauncherPackage
 import com.xjyzs.operator.utils.execute.lastMarker
 import com.xjyzs.operator.utils.execute.screenshot
@@ -235,6 +235,7 @@ Today: ${LocalDate.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd (EEE)", 
                     )
                 }
             }
+            onFinished(null)
         } catch (e: Exception) {
             if (e is CancellationException || !currentCoroutineContext().isActive) {
                 if (preparedBranchWithoutAppend) {
@@ -447,77 +448,7 @@ Today: ${LocalDate.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd (EEE)", 
 
     // 工具
 
-    private const val DEFAULT_TOOL_RESULT = "ok"
-
-    private class ToolResultHolder(initial: String = DEFAULT_TOOL_RESULT) {
-        private val lock = Any()
-        private var result: String = initial
-        private var hasRecorded = false
-        private var closed = false
-
-        private inline fun mutate(block: () -> Unit) {
-            synchronized(lock) {
-                if (!closed) {
-                    block()
-                    hasRecorded = true
-                }
-            }
-        }
-
-        fun get(): String = synchronized(lock) { result }
-        fun set(value: String) = mutate { result = value }
-        fun update(transform: (String) -> String) = mutate { result = transform(result) }
-
-        fun appendNote(note: String) {
-            if (note.isNotBlank()) mutate {
-                result = if (result.isBlank()) note else "$result\n$note"
-            }
-        }
-
-        fun recordNote(note: String) {
-            if (note.isNotBlank()) mutate {
-                result =
-                    if (!hasRecorded && result == DEFAULT_TOOL_RESULT) note else "$result\n$note"
-            }
-        }
-
-        fun closeAndGet(): String = synchronized(lock) {
-            closed = true
-            result
-        }
-    }
-
-    private val activeToolResult = AtomicReference<ToolResultHolder?>(null)
-
-    fun setToolResult(result: String) {
-        activeToolResult.get()?.set(result)
-    }
-
-    fun updateToolResult(transform: (String) -> String) {
-        activeToolResult.get()?.update(transform)
-    }
-
-    fun appendToolNote(note: String) {
-        activeToolResult.get()?.appendNote(note)
-    }
-
-    fun recordToolNote(note: String) {
-        activeToolResult.get()?.recordNote(note)
-    }
-
-    fun getToolResult(): String? = activeToolResult.get()?.get()
-
-    internal suspend fun withToolResult(block: suspend () -> Unit): String {
-        val holder = ToolResultHolder(DEFAULT_TOOL_RESULT)
-        val prev = activeToolResult.getAndSet(holder)
-        return try {
-            block()
-            holder.closeAndGet()
-        } finally {
-            holder.closeAndGet()
-            activeToolResult.compareAndSet(holder, prev)
-        }
-    }
+    private const val OK_TOOL_RESULT = "ok"
 
     private enum class Kind { CONTINUE, TAKE_OVER, FINISHED }
 
@@ -531,11 +462,10 @@ Today: ${LocalDate.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd (EEE)", 
     private fun toolMsg(callId: String, result: String) =
         ChatMessage(role = Role.TOOL, text = result, toolCallId = callId)
 
-    private fun formatToolException(e: Exception): String {
+    private fun formatToolError(e: Exception): String {
         val msg = e.message?.trim().orEmpty()
-        if (msg.isEmpty()) return "Error: ${e::class.simpleName ?: "execution failed"}"
-        val hasJsPrefix = JS_ERROR_PREFIXES.any { msg.startsWith(it) }
-        return if (hasJsPrefix) msg else "Error: $msg"
+        if (msg.isEmpty()) return "error: ${e::class.simpleName ?: "execution failed"}"
+        return if (msg.startsWith("error:", ignoreCase = true)) msg else "error: $msg"
     }
 
     private suspend fun executeTools(calls: List<ToolCall>): ToolOutcome {
@@ -552,66 +482,73 @@ Today: ${LocalDate.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd (EEE)", 
                 val args =
                     runCatching { JsonParser.parseString(c.arguments).asJsonObject }.getOrNull()
                 val result = when {
-                    args == null -> "SyntaxError: tool arguments must be valid JSON"
+                    args == null -> "error: SyntaxError: tool arguments must be valid JSON"
 
                     c.name == "finish" -> {
                         outcome = ToolOutcome(Kind.FINISHED, args.optString("message").orEmpty())
-                        DEFAULT_TOOL_RESULT
+                        OK_TOOL_RESULT
                     }
 
                     c.name == "take_over" -> {
                         outcome = ToolOutcome(Kind.TAKE_OVER)
-                        "Human takeover requested"
+                        OK_TOOL_RESULT
                     }
 
                     c.name == "ui_js" -> {
                         val code = args.optString("code")
                         if (code == null) {
                             needFallbackUserMessage = true
-                            "TypeError: ui_js(): missing required argument 'code'"
+                            "error: TypeError: ui_js(): missing required argument 'code'"
                         } else {
                             try {
                                 val vd = resolveVirtualDisplayId(sessionUsesVirtualDisplay)
-                                withToolResult {
-                                    val eo = UiJsExecutor.execute(
-                                        code = code, driver = DeviceUiActionDriver(
-                                            ctx, vd, sessionUsesVirtualDisplay
-                                        )
+                                val eo = UiJsExecutor.execute(
+                                    code = code, driver = DeviceUiActionDriver(
+                                        ctx, vd, sessionUsesVirtualDisplay
                                     )
-                                    val toolNote = eo.formatForModel()
-                                    if (toolNote.isNotEmpty()) recordToolNote(toolNote)
+                                )
+                                if (eo.screenshots.isNotEmpty()) {
+                                    collectedImages.addAll(eo.screenshots)
+                                    observeUsed = true
+                                }
 
-                                    if (eo.screenshots.isNotEmpty()) {
-                                        collectedImages.addAll(eo.screenshots)
-                                        observeUsed = true
-                                    }
+                                val extraObsNote = if (eo.observeCalled) {
+                                    observeUsed = true
+                                    needFallbackUserMessage = false
+                                    null
+                                } else if (observeUsed) {
+                                    val captured =
+                                        captureScreenObservation(sessionUsesVirtualDisplay)
+                                    if (captured.image != null) collectedImages += captured.image
+                                    needFallbackUserMessage = false
+                                    formatObservationToolNote(
+                                        captured.uiText, captured.image != null
+                                    ).takeIf { it.isNotEmpty() }
+                                } else {
+                                    needFallbackUserMessage = true
+                                    null
+                                }
 
-                                    if (eo.observeCalled) {
-                                        observeUsed = true
-                                        needFallbackUserMessage = false
-                                    } else if (observeUsed) {
-                                        val captured =
-                                            captureScreenObservation(sessionUsesVirtualDisplay)
-                                        if (captured.image != null) collectedImages += captured.image
-                                        val note = formatObservationToolNote(
-                                            captured.uiText, captured.image != null
-                                        )
-                                        if (note.isNotEmpty()) recordToolNote(note)
-                                        needFallbackUserMessage = false
-                                    } else {
-                                        needFallbackUserMessage = true
-                                    }
+                                val parts = listOfNotNull(
+                                    eo.formatForModel().takeIf { it.isNotEmpty() }, extraObsNote
+                                )
+                                if (eo.error != null) {
+                                    parts.joinToString("\n")
+                                } else if (parts.isEmpty()) {
+                                    OK_TOOL_RESULT
+                                } else {
+                                    "$OK_TOOL_RESULT\n${parts.joinToString("\n")}"
                                 }
                             } catch (e: CancellationException) {
                                 throw e
                             } catch (e: Exception) {
                                 needFallbackUserMessage = true
-                                formatToolException(e)
+                                formatToolError(e)
                             }
                         }
                     }
 
-                    else -> "ReferenceError: unknown tool '${c.name}'"
+                    else -> "error: ReferenceError: unknown tool '${c.name}'"
                 }
                 ChatRepository.append(toolMsg(c.id, result))
                 answered += c.id
@@ -638,7 +575,6 @@ Today: ${LocalDate.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd (EEE)", 
     }
 
     private fun resetTouchThrough() {
-        SharedState.disableTouchThrough()
         ctx.sendBroadcast(Intent("ACTION_DISABLE_TOUCH_THROUGH").setPackage(ctx.packageName))
     }
 
@@ -674,7 +610,6 @@ Today: ${LocalDate.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd (EEE)", 
             NotificationUtils.update(
                 ctx, ctx.getString(R.string.cancelled), ctx.getString(R.string.cancelled)
             )
-            ctx.sendBroadcast(Intent("ACTION_SHOW_FLOATING").setPackage(ctx.packageName))
         }
 
     private suspend fun handleError(e: Exception) = withContext(NonCancellable) {
@@ -695,10 +630,6 @@ Today: ${LocalDate.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd (EEE)", 
         }
         ctx.startActivity(intent)
     }
-
-    private val JS_ERROR_PREFIXES = listOf(
-        "Error:", "TypeError:", "RangeError:", "ReferenceError:", "SyntaxError:"
-    )
 }
 
 // JsonObject
@@ -742,17 +673,6 @@ internal data class ScreenCaptureResult(
     val uiText: String, val image: InlineImageItem?, val accessibilityReadable: Boolean
 )
 
-internal suspend fun captureLayoutAndScreenshot(
-    uiMode: UIMode,
-    returnScreenshot: Boolean,
-    fetchLayout: suspend () -> CapturedLayout,
-    fetchScreenshot: suspend () -> String
-): Pair<CapturedLayout?, String> {
-    val captured = if (uiMode != UIMode.NONE) fetchLayout() else null
-    val base64 = if (returnScreenshot) fetchScreenshot() else ""
-    return captured to base64
-}
-
 internal suspend fun captureScreenObservation(
     usesVirtualDisplay: Boolean = SharedState._usesVirtualDisplay.value,
     uiMode: UIMode = UIMode.AUTO,
@@ -762,14 +682,13 @@ internal suspend fun captureScreenObservation(
     val marker = lastMarker
     lastMarker = null
     val virtualDisplayId = resolveVirtualDisplayId(usesVirtualDisplay)
-    val initialPkg = getCurrentPkg(virtualDisplayId)
-    CPUFreq.waitForPageStable(packageName = initialPkg)
-    val currentAppPackageName = getCurrentPkg(virtualDisplayId)
+    val initialPkg = getCurrentPkgOrNull(virtualDisplayId)
+    CPUFreq.waitForPageStable(packageName = initialPkg.orEmpty())
+    val currentAppPackageName = getCurrentPkgOrNull(virtualDisplayId)
     ensureAppsInit(SharedState.appContext)
     val currentHomePackage = getDefaultLauncherPackage(context = SharedState.appContext)
-    val currentApp = getAppName(currentAppPackageName)
 
-    if (currentAppPackageName == "com.xjyzs.operator" || currentAppPackageName == currentHomePackage) {
+    if (currentAppPackageName == null || currentAppPackageName == "com.xjyzs.operator" || currentAppPackageName == currentHomePackage) {
         if (uiMode != UIMode.NONE) {
             AgentController.uiTreeTracker.reset()
         }
@@ -781,18 +700,13 @@ internal suspend fun captureScreenObservation(
         return ScreenCaptureResult(uiText = uiText, image = null, accessibilityReadable = true)
     }
 
-    val (captured, base64) = captureLayoutAndScreenshot(
-        uiMode = uiMode,
-        returnScreenshot = returnScreenshot,
-        fetchLayout = {
-            withContext(Dispatchers.IO) {
-                FloatingWindowService.getRawLayout(virtualDisplayId, currentAppPackageName)
-            }
-        },
-        fetchScreenshot = {
-            screenshot(virtualDisplayId)
+    val currentApp = getAppName(currentAppPackageName)
+    val captured = if (uiMode != UIMode.NONE) {
+        withContext(Dispatchers.IO) {
+            FloatingWindowService.getRawLayout(virtualDisplayId, currentAppPackageName)
         }
-    )
+    } else null
+    val base64 = if (returnScreenshot) screenshot(virtualDisplayId) else ""
 
     val layoutText = if (captured != null) {
         AgentController.uiTreeTracker.format(captured, currentAppPackageName, uiMode)

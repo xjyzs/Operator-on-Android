@@ -1,6 +1,7 @@
 package com.xjyzs.operator.utils.execute
 
 import com.xjyzs.operator.utils.execute.NetSpeed.sampleRxSpeed
+import kotlinx.coroutines.CancellationException
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
@@ -9,16 +10,17 @@ import kotlin.time.TimeSource
  * 读取 CPU 频率，以获取应用是否加载完成
  */
 object CPUFreq {
-    var scalingMaxFreq: Long = -1L
-        private set
+    private var scalingMaxFreq: Long = -1L
     private var maxCpuDir: String = ""
-    private lateinit var executor: ShellExecutor
+    private val executor get() = ShellExecutor.getInstance()
 
     suspend fun init() {
-        executor = ShellExecutor.getInstance()
         try {
             initCpuFreq()
-        }catch (_: Exception){}
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+        }
     }
 
     private suspend fun initCpuFreq() {
@@ -27,7 +29,8 @@ object CPUFreq {
         maxCpuDir =
             dirList.maxByOrNull { it } ?: throw RuntimeException("No cpufreq directories found")
         scalingMaxFreq =
-            executor.execute("cat /sys/devices/system/cpu/cpufreq/$maxCpuDir/scaling_max_freq").stdout.toLong()
+            executor.execute("cat /sys/devices/system/cpu/cpufreq/$maxCpuDir/scaling_max_freq").stdout.trim()
+                .toLong()
     }
 
     suspend fun getScalingCurFreq(): Long {
@@ -35,7 +38,10 @@ object CPUFreq {
             if (maxCpuDir.isEmpty()) {
                 initCpuFreq()
             }
-            return executor.execute("cat /sys/devices/system/cpu/cpufreq/$maxCpuDir/scaling_cur_freq").stdout.toLong()
+            return executor.execute("cat /sys/devices/system/cpu/cpufreq/$maxCpuDir/scaling_cur_freq").stdout.trim()
+                .toLong()
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
             return -1L
         }

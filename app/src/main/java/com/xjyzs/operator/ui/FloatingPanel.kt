@@ -140,13 +140,13 @@ fun FloatingPanel(
             coroutineScope.launch {
                 offsetX.animateTo(targetX, spring(stiffness = Spring.StiffnessMediumLow)) {
                     layoutParams.x = value.toInt()
-                    mWindowManager.updateViewLayout(mFloatingView, layoutParams)
+                    safeUpdateLayout()
                 }
             }
             coroutineScope.launch {
                 offsetY.animateTo(targetY, spring(stiffness = Spring.StiffnessMediumLow)) {
                     layoutParams.y = value.toInt()
-                    mWindowManager.updateViewLayout(mFloatingView, layoutParams)
+                    safeUpdateLayout()
                 }
             }
         }
@@ -157,10 +157,7 @@ fun FloatingPanel(
         if (!isMinimized.value) {
             val cardMaxTotalWidth = with(density) { (560.dp + 12.dp).toPx() }.toInt()
             layoutParams.width = if (sw > cardMaxTotalWidth) cardMaxTotalWidth else MATCH_PARENT
-            try {
-                mWindowManager.updateViewLayout(mFloatingView, layoutParams)
-            } catch (_: Exception) {
-            }
+            safeUpdateLayout()
         }
         delay(100.milliseconds)
         checkBoundsAndSnap()
@@ -204,6 +201,7 @@ fun FloatingPanel(
 
                 RemoteCommand.Stop -> if (AgentController.runningState.value != RunningState.STOP) AgentController.stop()
                 RemoteCommand.Clear -> {
+                    AgentController.stopAndWait()
                     ChatRepository.newSession()
                 }
             }
@@ -241,7 +239,7 @@ fun FloatingPanel(
                                 with(density) { (560.dp + 12.dp).toPx() }.toInt()
                             layoutParams.width =
                                 if (sw > cardMaxTotalWidthInt) cardMaxTotalWidthInt else MATCH_PARENT
-                            mWindowManager.updateViewLayout(mFloatingView, layoutParams)
+                            safeUpdateLayout()
                             isMinimized.value = false
                             delay(100.milliseconds)
                             checkBoundsAndSnap()

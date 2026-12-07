@@ -18,7 +18,6 @@ import java.io.ByteArrayOutputStream
 interface OverlayController {
     suspend fun <T> withHidden(block: suspend () -> T): T
     suspend fun <T> withTouchThroughEnabled(block: suspend () -> T): T
-    fun disableTouchThrough()
 }
 
 object SharedState {
@@ -59,10 +58,6 @@ object SharedState {
 
     suspend fun <T> withTouchThroughEnabled(block: suspend () -> T): T =
         overlay?.withTouchThroughEnabled(block) ?: block()
-
-    fun disableTouchThrough() {
-        overlay?.disableTouchThrough()
-    }
 
     fun isIgnoreAppLayout(packageName: String): Boolean {
         return appContext.getSharedPreferences("ignored_layout_apps", Context.MODE_PRIVATE)
@@ -148,8 +143,7 @@ internal fun annotateImage(
         }
         val kWidth = bitmap.width / 999f
         val kHeight = bitmap.height / 999f
-        val dpi = DisplayMetricsStore.densityDpi.takeIf { it > 0 } ?: 480
-        val pxPerDp = ((dpi / 160f) * (dpi / 720f)).coerceAtLeast(0.5f)
+        val pxPerDp = DisplayMetricsStore.screenshotPxPerDp()
         val canvas = Canvas(bitmap)
         if (drawRuler) {
             BitmapEditor.drawRuler(

@@ -89,6 +89,10 @@ object ChatRepository {
         preferredChild.clear()
         _sessionTokens.value = tokensDao.get(sid)?.toModel() ?: SessionTokens()
         allSessionMessages = dao.allInSession(sid).map { it.toModel() }
+        repairAndApplyActivePathLocked()
+    }
+
+    private suspend fun repairAndApplyActivePathLocked() {
         val (path, branches) = computeActivePathLocked()
         val window = path.dropWhile { it.role != Role.USER }
         val repaired = repairDanglingLocked(window)
@@ -230,15 +234,7 @@ object ChatRepository {
             val newIdx = curIdx + delta
             if (newIdx !in siblings.indices) return
             preferredChild[msg.parentId] = siblings[newIdx].id
-            val (path, branches) = computeActivePathLocked()
-            val window = path.dropWhile { it.role != Role.USER }
-            val repaired = repairDanglingLocked(window)
-            if (repaired.size != window.size) {
-                val (recomputedPath, recomputedBranches) = computeActivePathLocked()
-                applyPathLocked(recomputedPath, recomputedBranches)
-            } else {
-                applyPathLocked(path, branches)
-            }
+            repairAndApplyActivePathLocked()
         }
     }
 

@@ -73,6 +73,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.xjyzs.operator.ui.theme.OperatorTheme
 import com.xjyzs.operator.utils.data.SharedState
 import com.xjyzs.operator.utils.execute.ShellExecutor
+import com.xjyzs.operator.utils.getInstalledApplicationsCompat
 import com.xjyzs.operator.utils.verifyShellAccess
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -106,7 +107,6 @@ fun WelcomeUI() {
     var shellPermission by remember { mutableStateOf(false) }
     var overlayPermission by remember { mutableStateOf(false) }
     var batteryPermission by remember { mutableStateOf(false) }
-    var accessibilityPermission by remember { mutableStateOf(false) }
     var notificationPermission by remember { mutableStateOf(false) }
     var appListPermission by remember { mutableStateOf(false) }
     var detectTrigger by remember { mutableStateOf(false) }
@@ -123,8 +123,6 @@ fun WelcomeUI() {
 
             overlayPermission = Settings.canDrawOverlays(context)
 
-            accessibilityPermission = FloatingWindowService.isRunning
-
             notificationPermission = if (Build.VERSION.SDK_INT >= 33) {
                 ContextCompat.checkSelfPermission(
                     context, Manifest.permission.POST_NOTIFICATIONS
@@ -133,11 +131,7 @@ fun WelcomeUI() {
 
             val pm = context.packageManager
             val apps = withContext(Dispatchers.IO) {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    pm.getInstalledApplications(PackageManager.ApplicationInfoFlags.of(0L))
-                } else {
-                    pm.getInstalledApplications(0)
-                }
+                pm.getInstalledApplicationsCompat()
             }
             appListPermission = apps.size > 5
             val powerManager = context.getSystemService(Context.POWER_SERVICE) as PowerManager

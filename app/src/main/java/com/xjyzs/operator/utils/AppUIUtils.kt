@@ -4,12 +4,10 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
-import android.content.pm.PackageManager
 import android.content.pm.ResolveInfo
 import android.graphics.Canvas
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
-import android.os.Build
 import android.util.LruCache
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
@@ -150,11 +148,7 @@ suspend fun getInstalledApps(context: Context): List<AppInfo> {
             val intent = Intent(Intent.ACTION_MAIN, null).apply {
                 addCategory(Intent.CATEGORY_LAUNCHER)
             }
-            val resolveInfos = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                pm.queryIntentActivities(intent, PackageManager.ResolveInfoFlags.of(0L))
-            } else {
-                pm.queryIntentActivities(intent, 0)
-            }
+            val resolveInfos = pm.queryIntentActivitiesCompat(intent)
             val uniqueInfos = resolveInfos.distinctBy { it.activityInfo.packageName }
             val result = if (uniqueInfos.size >= 32) {
                 val chunkSize = (uniqueInfos.size + 3) / 4

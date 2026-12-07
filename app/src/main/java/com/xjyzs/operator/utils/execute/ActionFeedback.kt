@@ -27,8 +27,7 @@ private const val NOISE_BLOCKS = 2   // 固定块数噪声阈值
 private const val TAP_REPEAT = 40 // 判定相近位置的距离
 
 internal fun calcThumbWidth(origW: Int, dpi: Int): Int {
-    val safeDpi = dpi.takeIf { it > 0 } ?: 480
-    val screenshotPxPerDp = ((safeDpi / 160f) * (safeDpi / 720f)).coerceAtLeast(0.5f)
+    val screenshotPxPerDp = DisplayMetricsStore.screenshotPxPerDp(dpi)
     val widthDp = origW / screenshotPxPerDp
     val minW = minOf(THUMB_MIN_W, origW)
     val maxW = minOf(THUMB_MAX_W, origW)
@@ -59,13 +58,6 @@ object ActionFeedback {
         val d = diff(before, after) ?: return true
         return d.changed > NOISE_BLOCKS
     }
-
-    suspend fun hasScreenChanged(beforeDataUrl: String?, afterDataUrl: String?): Boolean =
-        withContext(Dispatchers.Default) {
-            if (beforeDataUrl.isNullOrEmpty() || afterDataUrl.isNullOrEmpty()) return@withContext true
-            val before = decodeThumb(beforeDataUrl) ?: return@withContext true
-            hasVisualChange(before, afterDataUrl)
-        }
 
     suspend fun analyze(
         curDataUrl: String?, marker: ImageMarker?

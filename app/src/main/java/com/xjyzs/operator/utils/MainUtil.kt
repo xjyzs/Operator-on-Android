@@ -2,6 +2,9 @@ package com.xjyzs.operator.utils
 
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ApplicationInfo
+import android.content.pm.PackageManager
+import android.content.pm.ResolveInfo
 import android.os.Build
 import android.os.VibrationAttributes
 import android.os.VibrationEffect
@@ -36,15 +39,50 @@ fun clickVibrate(vibrator: Vibrator) {
     }
 }
 
-@Suppress("DEPRECATION")
 fun Context.currentPrimaryLocale(): Locale {
-    return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-        val locales = resources.configuration.locales
-        if (!locales.isEmpty) locales[0] else Locale.getDefault()
-    } else {
-        resources.configuration.locale
-    }
+    val locales = resources.configuration.locales
+    return if (!locales.isEmpty) locales[0] else Locale.getDefault()
 }
+
+fun PackageManager.resolveActivityCompat(intent: Intent, flags: Int = 0): ResolveInfo? =
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        resolveActivity(intent, PackageManager.ResolveInfoFlags.of(flags.toLong()))
+    } else {
+        @Suppress("DEPRECATION")
+        resolveActivity(intent, flags)
+    }
+
+fun PackageManager.queryIntentActivitiesCompat(intent: Intent, flags: Int = 0): List<ResolveInfo> =
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        queryIntentActivities(intent, PackageManager.ResolveInfoFlags.of(flags.toLong()))
+    } else {
+        @Suppress("DEPRECATION")
+        queryIntentActivities(intent, flags)
+    }
+
+fun PackageManager.getInstalledApplicationsCompat(flags: Int = 0): List<ApplicationInfo> =
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        getInstalledApplications(PackageManager.ApplicationInfoFlags.of(flags.toLong()))
+    } else {
+        @Suppress("DEPRECATION")
+        getInstalledApplications(flags)
+    }
+
+fun PackageManager.getApplicationInfoCompat(packageName: String, flags: Int = 0): ApplicationInfo =
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        getApplicationInfo(packageName, PackageManager.ApplicationInfoFlags.of(flags.toLong()))
+    } else {
+        @Suppress("DEPRECATION")
+        getApplicationInfo(packageName, flags)
+    }
+
+fun PackageManager.getPackageUidCompat(packageName: String, flags: Int = 0): Int =
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        getPackageUid(packageName, PackageManager.PackageInfoFlags.of(flags.toLong()))
+    } else {
+        @Suppress("DEPRECATION")
+        getPackageUid(packageName, flags)
+    }
 
 suspend fun verifyShellAccess(executor: ShellExecutor, useShizuku: Boolean): Boolean {
     val targetType = if (useShizuku) ShellType.SHIZUKU else ShellType.ROOT

@@ -4,16 +4,7 @@ import kotlin.math.abs
 import kotlin.math.hypot
 
 enum class UIMode {
-    AUTO, DIFF, FULL, NONE;
-
-    companion object {
-        fun fromString(s: String?): UIMode = when (s?.trim()?.lowercase()) {
-            "diff" -> DIFF
-            "full" -> FULL
-            "none" -> NONE
-            else -> AUTO
-        }
-    }
+    AUTO, DIFF, FULL, NONE
 }
 
 data class UIElement(
@@ -75,11 +66,6 @@ class UITreeTracker {
     }
 
     @Synchronized
-    fun resolveTarget(targetId: Int): Triple<Int, Int, String>? {
-        return resolveTargetDetail(targetId)?.let { Triple(it.nx, it.ny, it.label) }
-    }
-
-    @Synchronized
     fun resolveTargetDetail(targetId: Int): ResolvedNode? {
         return prevById[targetId]?.el?.let {
             val preview = if (it.label.length > 15) "${it.label.take(14)}..." else it.label
@@ -125,20 +111,25 @@ class UITreeTracker {
         val matches = ArrayList<Pair<Int, Int>>()
         for ((id1, el) in prevElements) {
             val id = id1 ?: continue
+            val segments = splitExactLabelSegments(el.label)
             val tier = if (exact) {
                 when {
                     el.label == q -> 6
                     el.label.equals(q, ignoreCase = true) -> 5
+                    segments.any { it == q } -> 4
+                    segments.any { it.equals(q, ignoreCase = true) } -> 3
                     hasHashPrefix && qNoHash.isNotEmpty() && el.idHint.equals(
                         qNoHash, ignoreCase = true
-                    ) -> 4
+                    ) -> 2
 
                     else -> 0
                 }
             } else {
                 when {
-                    el.label == q -> 6
-                    el.label.equals(q, ignoreCase = true) -> 5
+                    el.label == q -> 8
+                    el.label.equals(q, ignoreCase = true) -> 7
+                    segments.any { it == q } -> 6
+                    segments.any { it.equals(q, ignoreCase = true) } -> 5
                     el.idHint.isNotEmpty() && el.idHint.equals(qNoHash, ignoreCase = true) -> 4
                     el.label.contains(q, ignoreCase = true) -> 3
                     el.idHint.isNotEmpty() && el.idHint.contains(qNoHash, ignoreCase = true) -> 2
@@ -156,8 +147,19 @@ class UITreeTracker {
         return matches.map { it.first }
     }
 
-    @Synchronized
-    fun currentSnapshot(): List<TrackedElement> = prevElements
+    private fun splitExactLabelSegments(label: String): List<String> {
+        if (label.isEmpty()) return emptyList()
+        val segments = LinkedHashSet<String>()
+        for (part in label.split(EXACT_SEGMENT_OUTER_SPLIT)) {
+            val trimmed = part.trim()
+            if (trimmed.isEmpty()) continue
+            segments.add(trimmed)
+            for (wsPart in trimmed.split(EXACT_WHITESPACE_SPLIT)) {
+                if (wsPart.isNotEmpty()) segments.add(wsPart)
+            }
+        }
+        return segments.toList()
+    }
 
     private fun hasScrollArrows(flags: String): Boolean =
         flags.any { it == '↑' || it == '↓' || it == '←' || it == '→' }
@@ -218,24 +220,13 @@ class UITreeTracker {
         val removedCount = oldPrev.size - matchedCount
         val addedCount = curr.size - matchedCount
 
-        val useFull = when (mode) {
-            UIMode.FULL -> true
-            UIMode.DIFF -> false
-            UIMode.AUTO -> {
-                when {
-                    !isSamePackage -> true
-                    curr.isEmpty() || oldPrev.isEmpty() -> true
-                    matchedCount == 0 -> true
-                    else -> {
-                        val changedCount = removedCount + modifiedCount + addedCount
-                        val totalMax = maxOf(oldPrev.size, curr.size)
-                        changedCount >= curr.size * 0.7 || unchangedCount * 10 < totalMax * 3
-                    }
-                }
+        val useFull = mode == UIMode.FULL || (mode == UIMode.AUTO && (
+            !isSamePackage || curr.isEmpty() || oldPrev.isEmpty() || matchedCount == 0 || run {
+                val changedCount = removedCount + modifiedCount + addedCount
+                val totalMax = maxOf(oldPrev.size, curr.size)
+                changedCount >= curr.size * 0.7 || unchangedCount * 10 < totalMax * 3
             }
-
-            UIMode.NONE -> return ""
-        }
+        ))
 
         val usedIds = HashSet<Int>(curr.size * 2)
         for (prevIdx in matchCurrToPrev.values) {
@@ -398,7 +389,7 @@ class UITreeTracker {
             for (cIdx in curr.indices) {
                 if (cIdx in matchCurrToPrev) continue
                 val cEl = curr[cIdx]
-                if (!shouldAssignId(cEl) || rEl.isOut != cEl.isOut) continue
+                if (!shouldAssignId(cEl)) continue
                 if (rEl.inScroll != cEl.inScroll) continue
                 if (rEl.inScroll && rEl.scrollContainerId.isNotEmpty() && cEl.scrollContainerId.isNotEmpty() && rEl.scrollContainerId != cEl.scrollContainerId) {
                     continue
@@ -1060,6 +1051,8 @@ class UITreeTracker {
         private const val MAX_RETIRED_PER_PACKAGE = 300
         private const val DEFAULT_SCROLL_KEY = "__default_scroll__"
         private val DIGIT_RUN = Regex("\\d+")
+        private val EXACT_SEGMENT_OUTER_SPLIT = Regex("[/|·，、；：]+")
+        private val EXACT_WHITESPACE_SPLIT = Regex("\\s+")
         private val EDIT_LIKE = setOf("Edit", "Btn", "View", "Text")
         private val TEXT_BTN_GROUP = setOf("View", "Text", "Btn", "Img")
         private val TEXT_BTN_EDIT_GROUP = setOf("View", "Text", "Btn", "Img", "Edit")

@@ -63,10 +63,6 @@ class FloatingOverlay(private val view: View) : OverlayController {
             }
         }
 
-    override fun disableTouchThrough() {
-        setTouchThrough(view, false)
-    }
-
     companion object {
         internal const val HIDDEN_TRANSLATION_X = 114514f
         private const val FRAME_WAIT_TIMEOUT_MS = 300L

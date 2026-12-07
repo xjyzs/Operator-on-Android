@@ -3,6 +3,7 @@ package com.xjyzs.operator.utils.execute
 import android.content.pm.PackageManager
 import android.os.ParcelFileDescriptor
 import android.os.RemoteException
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
@@ -289,6 +290,9 @@ class ShellExecutor private constructor() {
                 isTimeout = true,
                 error = e
             )
+        } catch (e: CancellationException) {
+            closeResources()
+            throw e
         } catch (e: Exception) {
             closeResources()
             Result(-1, "", "未预期错误: ${e.message}", error = e)

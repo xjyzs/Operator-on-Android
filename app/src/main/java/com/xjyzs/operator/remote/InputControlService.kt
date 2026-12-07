@@ -815,12 +815,12 @@ class InputControlService : IInputControl.Stub() {
             transactionClass.getMethod("apply").invoke(transaction)
             Thread.sleep(40)
             val image = imageReader.acquireLatestImage() ?: return null
-            val hardwareBuffer = image.hardwareBuffer ?: return null
-            val hardwareBitmap = Bitmap.wrapHardwareBuffer(hardwareBuffer, null)
-            hardwareBuffer.close()
-            image.close()
-
-            return hardwareBitmap
+            return image.use {
+                val hardwareBuffer = it.hardwareBuffer ?: return null
+                hardwareBuffer.use { buf ->
+                    Bitmap.wrapHardwareBuffer(buf, null)
+                }
+            }
         } catch (_: Exception) {
         } finally {
             try {

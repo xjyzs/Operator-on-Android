@@ -1,10 +1,9 @@
 package com.xjyzs.operator.utils.execute
 
-import android.content.pm.PackageManager
-import android.os.Build
 import android.os.SystemClock
 import com.xjyzs.operator.utils.InputControlUtils
 import com.xjyzs.operator.utils.data.SharedState
+import com.xjyzs.operator.utils.getPackageUidCompat
 import kotlinx.coroutines.delay
 import kotlin.time.Duration.Companion.milliseconds
 
@@ -14,12 +13,7 @@ import kotlin.time.Duration.Companion.milliseconds
 object NetSpeed {
     fun resolveUid(packageName: String): Int {
         return runCatching {
-            val context = SharedState.appContext
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                context.packageManager.getPackageUid(packageName, PackageManager.PackageInfoFlags.of(0L))
-            } else {
-                context.packageManager.getPackageUid(packageName, 0)
-            }
+            SharedState.appContext.packageManager.getPackageUidCompat(packageName)
         }.getOrDefault(-1)
     }
 

@@ -3,6 +3,7 @@ package com.xjyzs.operator.utils.execute
 import android.content.Context
 import android.view.KeyEvent
 import com.dokar.quickjs.QuickJs
+import com.dokar.quickjs.QuickJsException
 import com.dokar.quickjs.QuickJsInterruptedException
 import com.dokar.quickjs.binding.define
 import com.dokar.quickjs.binding.function
@@ -44,27 +45,26 @@ data class JsExecutionOutcome(
     val returnValue: String? = null,
     val error: String? = null
 ) {
-    val isSuccess: Boolean get() = error == null
-
     fun formatForModel(): String = buildString {
-        if (error != null && actions.isNotEmpty()) {
-            appendLine("Executed:")
-            actions.forEach { act -> appendLine(act) }
+        if (error != null) {
+            appendLine("error: $error")
+            if (actions.isNotEmpty()) {
+                appendLine("executed:")
+                actions.forEach { act -> appendLine("- $act") }
+            }
+            if (logs.isNotEmpty()) {
+                appendLine("logs:")
+                logs.forEach { appendLine(it) }
+            }
+        } else {
+            if (logs.isNotEmpty()) logs.forEach { appendLine(it) }
+            if (returnValue != null) appendLine("return: $returnValue")
         }
-        if (logs.isNotEmpty()) logs.forEach { appendLine(it) }
-
-        if (returnValue != null) appendLine("return: $returnValue")
-
-        if (error != null) appendLine("Failed: $error")
     }.trim()
 }
 
 interface UiActionDriver {
-    fun resolveNode(id: Int): Triple<Int, Int, String>
-    suspend fun resolveNodeTarget(id: Int, refresh: Boolean = false): ResolvedNode {
-        val (nx, ny, label) = resolveNode(id)
-        return ResolvedNode(nx, ny, label, label)
-    }
+    suspend fun resolveNodeTarget(id: Int, refresh: Boolean = true): ResolvedNode
 
     fun findNodeId(query: String, exact: Boolean = false): Int?
     fun findNodeIds(query: String, exact: Boolean = false): List<Int>
@@ -95,14 +95,14 @@ class DeviceUiActionDriver(
     private val displayId: Int?,
     private val usesVirtualDisplay: Boolean = displayId != null
 ) : UiActionDriver {
-    override fun resolveNode(id: Int): Triple<Int, Int, String> =
-        AgentController.uiTreeTracker.resolveTarget(id) ?: uiError(
-            "tapNode",
-            "Node #$id not found in current <ui>",
-            "Check visible node IDs or call ui.observe()."
-        )
-
     override suspend fun resolveNodeTarget(id: Int, refresh: Boolean): ResolvedNode {
+        if (AgentController.uiTreeTracker.resolveTargetDetail(id) == null) {
+            uiError(
+                "tapNode",
+                "Node #$id not found in current <ui>",
+                "Check visible node IDs or call ui.observe()."
+            )
+        }
         val target = if (refresh) {
             val pkg = getCurrentPkg(displayId)
             val raw = withContext(Dispatchers.IO) {
@@ -191,7 +191,7 @@ class UiActionSession(
     }
 
     fun setReturnValue(value: String?) {
-        if (!value.isNullOrEmpty()) returnValue = value
+        if (value != null) returnValue = value.ifEmpty { "\"\"" }
     }
 
     private suspend fun <T> readLocked(block: suspend () -> T): T = actionMutex.withLock {
@@ -231,7 +231,7 @@ class UiActionSession(
         val id = args.requireInt("tapNode", 0, "id")
         val opts = parseTapOpts("tapNode", args.getOrNull(1), allowExpect = true)
         runAction("tapNode") {
-            val target = driver.resolveNodeTarget(id, refresh = opts.expect != null)
+            val target = driver.resolveNodeTarget(id, refresh = true)
             if (opts.expect != null && target.text != opts.expect) {
                 uiError(
                     "tapNode",
@@ -286,7 +286,7 @@ class UiActionSession(
         val (x2, y2) = args.requireVec2("swipeUntil", 1, "to")
         val keyword = args.requireNonBlankString("swipeUntil", 2, "text")
         val maxSwipes = args.getOrNull(3)?.asIntStrict("swipeUntil", "maxSwipes") ?: 10
-        if (maxSwipes < 1) uiError("swipeUntil", "'maxSwipes' must be >= 1")
+        if (maxSwipes < 1) uiError("swipeUntil", "'maxSwipes' must be >= 1", errorType = "RangeError")
         return runAction("swipeUntil") {
             val found = driver.swipeUntil(x1, y1, x2, y2, keyword, maxSwipes)
             executedActions += "swipeUntil(\"${keyword.preview()}\") -> $found"
@@ -298,7 +298,7 @@ class UiActionSession(
         val (x1, y1) = args.requireVec2("swipeToEdge", 0, "from")
         val (x2, y2) = args.requireVec2("swipeToEdge", 1, "to")
         val maxSwipes = args.getOrNull(2)?.asIntStrict("swipeToEdge", "maxSwipes") ?: 20
-        if (maxSwipes < 1) uiError("swipeToEdge", "'maxSwipes' must be >= 1")
+        if (maxSwipes < 1) uiError("swipeToEdge", "'maxSwipes' must be >= 1", errorType = "RangeError")
         return runAction("swipeToEdge") {
             val reached = driver.swipeToEdge(x1, y1, x2, y2, maxSwipes)
             executedActions += "swipeToEdge([${x1.toInt()},${y1.toInt()}] -> [${x2.toInt()},${y2.toInt()}]) -> $reached"
@@ -356,13 +356,15 @@ class UiActionSession(
 
     suspend fun setClipboard(args: Array<Any?>) {
         val text = args.requireString("setClipboard", 0, "text")
-        executedActions += "setClipboard(\"${text.preview()}\")"
-        readLocked { driver.setClipboard(text) }
+        readLocked {
+            driver.setClipboard(text)
+            executedActions += "setClipboard(\"${text.preview()}\")"
+        }
     }
 
     suspend fun wait(args: Array<Any?>): Boolean {
         val seconds = args.requireFloat("wait", 0, "seconds")
-        if (seconds < 0f) uiError("wait", "'seconds' must be >= 0")
+        if (seconds < 0f) uiError("wait", "'seconds' must be >= 0", errorType = "RangeError")
         val untilText = args.getOrNull(1)?.let {
             (it as? String) ?: throw typeError("wait", "untilText", "a string", it)
         }?.takeIf { it.isNotEmpty() }
@@ -425,13 +427,20 @@ private class RuntimeHolder(val quickJs: QuickJs) {
         ?: throw IllegalStateException("ReferenceError: UI runtime session is not active")
 }
 
-internal fun uiError(fn: String, reason: String, hint: String? = null): Nothing {
-    val msg = if (hint != null) "[$fn] $reason. $hint" else "[$fn] $reason"
-    throw IllegalArgumentException(msg)
+internal fun uiError(
+    fn: String,
+    reason: String,
+    hint: String? = null,
+    errorType: String = "Error"
+): Nothing {
+    val msg = if (hint != null) "$reason. $hint" else reason
+    throw IllegalArgumentException("$errorType: $fn(): $msg")
 }
 
 object UiJsExecutor {
     private const val JS_MEMORY_LIMIT_BYTES = 64L * 1024 * 1024
+    private const val BOOTSTRAP_FILENAME = "__bootstrap__.js"
+    private const val SCRIPT_FILENAME = "main.js"
     private val execMutex = Mutex()
     private val cleanupScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -453,6 +462,50 @@ object UiJsExecutor {
           globalThis.console = { log: log(), info: log(), debug: log(), warn: log("[warn] "), error: log("[error] ") };
           globalThis.print = log();
           Object.defineProperty(globalThis, "__ui_fmt", { value: fmt });
+
+          const ctors = { Error, TypeError, RangeError, ReferenceError, SyntaxError };
+          const stripBootstrap = (stack) => typeof stack === "string"
+            ? stack.split("\n").filter((l) => l.trim() && !l.includes("__bootstrap__.js")).join("\n")
+            : "";
+          const wrapErr = (err, siteStack) => {
+            let clean = err && typeof err === "object" && "message" in err
+              ? String(err.message)
+              : String(err);
+            while (/^Error:\s*(?=[A-Za-z]*Error:\s*)/.test(clean)) {
+              clean = clean.replace(/^Error:\s*/, "");
+            }
+            const m = /^([A-Za-z]*Error):\s*([\s\S]*)$/.exec(clean);
+            const name = m ? m[1] : (err && typeof err === "object" && typeof err.name === "string" ? err.name : "Error");
+            const msg = m ? m[2] : clean;
+            const Ctor = ctors[name] || Error;
+            const wrapped = new Ctor(msg);
+            if (!(name in ctors)) wrapped.name = name;
+            if (siteStack) wrapped.stack = siteStack;
+            return wrapped;
+          };
+          const rawUi = globalThis.ui;
+          if (rawUi && typeof rawUi === "object") {
+            globalThis.ui = new Proxy(rawUi, {
+              get(target, prop) {
+                const fn = Reflect.get(target, prop, target);
+                if (typeof fn !== "function") return fn;
+                return function (...args) {
+                  const siteStack = stripBootstrap(new Error().stack);
+                  try {
+                    const res = fn.apply(target, args);
+                    if (res && typeof res.then === "function") {
+                      return res.catch((err) => {
+                        throw wrapErr(err, siteStack);
+                      });
+                    }
+                    return res;
+                  } catch (err) {
+                    throw wrapErr(err, siteStack);
+                  }
+                };
+              }
+            });
+          }
         })();
     """
 
@@ -488,7 +541,7 @@ object UiJsExecutor {
             qjs.function("__ui_return") { args ->
                 holder.currentSession?.setReturnValue(args.getOrNull(0)?.toString())
             }
-            qjs.evaluate<Any?>(BOOTSTRAP_JS)
+            qjs.evaluate<Any?>(BOOTSTRAP_JS, filename = BOOTSTRAP_FILENAME)
             runtimeHolder = holder
             return holder
         } catch (t: Throwable) {
@@ -518,6 +571,7 @@ object UiJsExecutor {
 
         // 计算用户代码前的包装行数，用于还原报错行号
         val headerLineCount = 2 + prepared.hoistedFunctions.size
+        val userLineCount = prepared.body.lines().size
         val wrappedCode = buildString {
             append("(async () => {\n  const __r = await (async () => {\n")
             for (fnName in prepared.hoistedFunctions) {
@@ -529,7 +583,7 @@ object UiJsExecutor {
 
         holder.currentSession = session
         try {
-            holder.quickJs.evaluate<Any?>(wrappedCode)
+            holder.quickJs.evaluate<Any?>(wrappedCode, filename = SCRIPT_FILENAME)
             session.finishNormally()
         } catch (e: CancellationException) {
             closeRuntimeLocked()
@@ -541,30 +595,71 @@ object UiJsExecutor {
             if (t.message?.contains("out of memory", ignoreCase = true) == true) {
                 closeRuntimeLocked()
             }
-            val cleanError = formatJsExecutionError(t, headerLineCount)
+            val cleanError = formatJsExecutionError(t, headerLineCount, userLineCount)
             session.finishOnError(cleanError)
         } finally {
             holder.currentSession = null
         }
     }
 
-    private val EVAL_FRAME_REGEX = Regex("""<eval>:(\d+)(?::(\d+))?""")
+    private val SCRIPT_FRAME_REGEX = Regex("""(?:main\.js|<eval>):(\d+)(?::(\d+))?""")
 
-    private fun formatJsExecutionError(t: Throwable, headerLineCount: Int): String {
+    private val REDUNDANT_ERROR_PREFIX_REGEX = Regex("""^(?:Error:\s+)+(?=[A-Za-z]*Error:\s*)""")
+
+    private val ERROR_PREFIX_REGEX = Regex("""^[A-Za-z]*Error:\s*""")
+
+    internal fun formatJsExecutionError(
+        t: Throwable, headerLineCount: Int, userLineCount: Int = Int.MAX_VALUE
+    ): String {
         val raw = t.message?.trim().orEmpty().ifEmpty { t::class.simpleName ?: "Unknown error" }
         val lines = raw.lines()
 
-        val headline = lines.first().removePrefix("Error: ").removePrefix("Error: ").trim()
-
-        val userLocation = lines.drop(1).firstNotNullOfOrNull { frame ->
-            val match = EVAL_FRAME_REGEX.find(frame) ?: return@firstNotNullOfOrNull null
-            val rawLine = match.groupValues[1].toIntOrNull() ?: return@firstNotNullOfOrNull null
-            val realLine = rawLine - headerLineCount
-            if (realLine >= 1) {
-                val col = match.groupValues.getOrNull(2)?.takeIf { it.isNotEmpty() }
-                if (col != null) "line $realLine:$col" else "line $realLine"
-            } else null
+        var headline = REDUNDANT_ERROR_PREFIX_REGEX.replaceFirst(lines.first().trim(), "").trim()
+        if (headline.isEmpty()) {
+            headline = t::class.simpleName ?: "Error"
         }
+        if (!ERROR_PREFIX_REGEX.containsMatchIn(headline)) {
+            headline = "Error: $headline"
+        }
+
+        fun extractUserLocation(frame: String): String? {
+            val match = SCRIPT_FRAME_REGEX.find(frame) ?: return null
+            val rawLine = match.groupValues[1].toIntOrNull() ?: return null
+            val realLine = rawLine - headerLineCount
+            return when {
+                realLine in 1..userLineCount -> {
+                    val col = match.groupValues.getOrNull(2)?.takeIf { it.isNotEmpty() }
+                    if (col != null) "line $realLine:$col" else "line $realLine"
+                }
+
+                realLine > userLineCount && userLineCount >= 1 -> "line $userLineCount"
+                else -> null
+            }
+        }
+
+        val stackLines = buildList {
+            addAll(lines.drop(1))
+            if (t is QuickJsException && !t.stack.isNullOrBlank()) {
+                addAll(t.stack.orEmpty().lines())
+            }
+        }
+
+        val userLocation = stackLines.firstNotNullOfOrNull(::extractUserLocation)
+            ?: (t as? QuickJsException)?.takeIf {
+                it.fileName == SCRIPT_FILENAME || it.fileName == "<eval>"
+            }?.lineNumber?.let { rawLine ->
+                val realLine = rawLine - headerLineCount
+                when {
+                    realLine in 1..userLineCount -> {
+                        val col = t.columnNumber
+                        if (col != null) "line $realLine:$col" else "line $realLine"
+                    }
+
+                    realLine > userLineCount && userLineCount >= 1 -> "line $userLineCount"
+                    else -> null
+                }
+            }
+            ?: extractUserLocation(lines.first())
 
         return if (userLocation != null) "$headline (at $userLocation)" else headline
     }

@@ -3,7 +3,6 @@ package com.xjyzs.operator.utils.execute
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
-import android.content.Intent
 import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.os.SharedMemory
@@ -13,7 +12,6 @@ import android.view.KeyEvent
 import android.view.View
 import android.view.ViewTreeObserver
 import com.xjyzs.operator.FloatingWindowService
-import com.xjyzs.operator.utils.AgentController
 import com.xjyzs.operator.utils.InputControlUtils
 import com.xjyzs.operator.utils.data.DisplayMetricsStore
 import com.xjyzs.operator.utils.data.ImageMarker
@@ -26,6 +24,7 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import java.io.FileDescriptor
 import java.nio.ByteBuffer
+import kotlin.coroutines.cancellation.CancellationException
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.time.Duration.Companion.milliseconds
@@ -38,7 +37,6 @@ private const val MIN_POLL_INTERVAL_MS = 250L
 private const val MAX_POLL_INTERVAL_MS = 1200L
 private const val UNREADABLE_RETRY_COUNT = 3
 private const val UNREADABLE_RETRY_DELAY_MS = 200L
-private val COMPONENT_PKG_REGEX = Regex("""([a-zA-Z0-9._]+)/[a-zA-Z0-9._$]+""")
 
 // 采用 0-999 坐标
 var lastMarker: ImageMarker? = null
@@ -53,7 +51,12 @@ private fun toRealY(y: Float): Float = y / 1000f * DisplayMetricsStore.height
 
 fun repairXY(x: Float, y: Float, fn: String): Position {
     if (x !in 0f..999f || y !in 0f..999f) {
-        uiError(fn, "pos [$x, $y] is out of bounds", "Normalize coordinates to [0, 999].")
+        uiError(
+            fn,
+            "pos [$x, $y] is out of bounds",
+            "Normalize coordinates to [0, 999].",
+            errorType = "RangeError"
+        )
     }
     return Position(x, y)
 }
@@ -115,43 +118,43 @@ suspend fun screenshot(displayId: Int? = null): String {
     }
 }
 
+private val ACTIVITY_RECORD_BLOCK_REGEX = Regex("""ActivityRecord\{([^}]*)\}""")
+private val RECORD_PKG_REGEX = Regex("""\bu\d+\s+([a-zA-Z0-9_.]+)/""")
+
 suspend fun getCurrentPkgOrNull(displayId: Int? = null): String? {
     return try {
-        val executor = ShellExecutor.getInstance()
-        if (displayId.isMainDisplay()) {
-            val stdout =
-                executor.execute("dumpsys window | grep -E 'mCurrentFocus|mFocusedApp'").stdout
-            val targetLine = stdout.lineSequence().firstOrNull {
-                "mCurrentFocus" in it && COMPONENT_PKG_REGEX.containsMatchIn(it)
-            } ?: stdout.lineSequence().firstOrNull {
-                "mFocusedApp" in it && COMPONENT_PKG_REGEX.containsMatchIn(it)
-            } ?: return null
-            COMPONENT_PKG_REGEX.find(targetLine)?.groupValues?.get(1)
-        } else {
-            val stdout = executor.execute("dumpsys activity activities").stdout
-            var inTargetDisplay = false
-            val displayHeader = "Display #$displayId"
-            for (line in stdout.lineSequence()) {
-                val trimmed = line.trim()
-                if (trimmed.startsWith("Display #")) {
-                    if (inTargetDisplay) break
-                    inTargetDisplay =
-                        trimmed.startsWith(displayHeader) && (trimmed.length == displayHeader.length || !trimmed[displayHeader.length].isDigit())
-                } else if (inTargetDisplay) {
-                    if (trimmed.startsWith("ResumedActivity:") || trimmed.startsWith("mResumedActivity:") || trimmed.startsWith(
-                            "mFocusedApp:"
-                        ) || trimmed.startsWith("mLastPausedActivity:") || trimmed.startsWith("KeyguardController:")
-                    ) {
-                        break
-                    }
-                    if ("Hist " in trimmed && "ActivityRecord" in trimmed && "finishing" !in trimmed) {
-                        val pkg = COMPONENT_PKG_REGEX.find(trimmed)?.groupValues?.get(1)
-                        if (pkg != null) return pkg
-                    }
-                }
+        val targetId = displayId ?: 0
+        if (targetId < 0) return null
+        val displayHeaderRegex = Regex("""^Display #$targetId\b""")
+        val stdout = ShellExecutor.getInstance().execute("dumpsys activity activities").stdout
+        var inTargetDisplay = false
+        var topPkg: String? = null
+        for (line in stdout.lineSequence()) {
+            if (line.isEmpty()) continue
+            val trimmed = line.trim()
+            if (!line[0].isWhitespace() || trimmed.startsWith("Display #")) {
+                if (inTargetDisplay) break
+                inTargetDisplay = displayHeaderRegex.containsMatchIn(trimmed)
+                continue
             }
-            null
+            if (!inTargetDisplay) continue
+            if (trimmed.startsWith("ResumedActivity:") && targetId != 0) break
+
+            if ("ActivityRecord{" !in trimmed) continue
+            val recordContent =
+                ACTIVITY_RECORD_BLOCK_REGEX.find(trimmed)?.groupValues?.get(1) ?: continue
+            if (recordContent.endsWith(" f")) continue
+            val pkg = RECORD_PKG_REGEX.find(recordContent)?.groupValues?.get(1) ?: continue
+            if (trimmed.startsWith("mResumedActivity:") || trimmed.startsWith("ResumedActivity:")) {
+                return pkg
+            }
+            if (topPkg == null && trimmed.startsWith("* ")) {
+                topPkg = pkg
+            }
         }
+        topPkg
+    } catch (e: CancellationException) {
+        throw e
     } catch (_: Exception) {
         null
     }
@@ -161,33 +164,25 @@ suspend fun getCurrentPkg(displayId: Int? = null): String =
     getCurrentPkgOrNull(displayId) ?: "no app started\n$MESSAGE_USING_LAUNCH"
 
 private suspend inline fun runScreenTouchAction(
-    context: Context,
     displayId: Int?,
     crossinline mainScreenAction: suspend () -> Unit,
     crossinline virtualDisplayAction: (Int) -> Unit
 ) {
     if (displayId.isMainDisplay()) {
-        try {
-            SharedState.withTouchThroughEnabled { mainScreenAction() }
-        } finally {
-            SharedState.disableTouchThrough()
-            context.sendBroadcast(
-                Intent("ACTION_DISABLE_TOUCH_THROUGH").setPackage(context.packageName)
-            )
-        }
+        SharedState.withTouchThroughEnabled { mainScreenAction() }
     } else {
         virtualDisplayAction(displayId!!)
     }
 }
 
 private suspend fun performTap(
-    context: Context, x: Float, y: Float, displayId: Int?, fn: String, holdDurationMs: Long? = null
+    x: Float, y: Float, displayId: Int?, fn: String, holdDurationMs: Long? = null
 ) {
     val pos = repairXY(x, y, fn)
     lastMarker = ImageMarker.Tap(pos.x, pos.y)
     val finalX = toRealX(pos.x)
     val finalY = toRealY(pos.y)
-    runScreenTouchAction(context = context, displayId = displayId, mainScreenAction = {
+    runScreenTouchAction(displayId = displayId, mainScreenAction = {
         val cmd = if (holdDurationMs != null) {
             "input swipe $finalX $finalY $finalX $finalY $holdDurationMs"
         } else {
@@ -206,7 +201,7 @@ private suspend fun performTap(
 }
 
 private suspend fun performSwipe(
-    context: Context, pos1: Position, pos2: Position, displayId: Int?, durationMs: Long?
+    pos1: Position, pos2: Position, displayId: Int?, durationMs: Long?
 ) {
     lastMarker = ImageMarker.Swipe(pos1.x, pos1.y, pos2.x, pos2.y)
     val rx1 = toRealX(pos1.x)
@@ -217,7 +212,7 @@ private suspend fun performSwipe(
         val distSq = (rx1 - rx2) * (rx1 - rx2) + (ry1 - ry2) * (ry1 - ry2)
         max(1000f, min(distSq / 1000f, 2000f)).toLong()
     }
-    runScreenTouchAction(context = context, displayId = displayId, mainScreenAction = {
+    runScreenTouchAction(displayId = displayId, mainScreenAction = {
         ShellExecutor.getInstance().execute("input swipe $rx1 $ry1 $rx2 $ry2 $finalDurationMs")
     }, virtualDisplayAction = { targetDisplayId ->
         InputControlUtils.swipe(
@@ -227,18 +222,17 @@ private suspend fun performSwipe(
 }
 
 suspend fun tap(context: Context, x: Float, y: Float, displayId: Int? = null) {
-    performTap(context, x, y, displayId, fn = "tap")
+    performTap(x, y, displayId, fn = "tap")
 }
 
 suspend fun longPress(
     context: Context, x: Float, y: Float, seconds: Float, displayId: Int? = null
 ) {
     performTap(
-        context = context,
         x = x,
         y = y,
         displayId = displayId,
-        fn = "longPress",
+        fn = "tap",
         holdDurationMs = (seconds * 1000).toLong().coerceAtLeast(1L)
     )
 }
@@ -254,7 +248,7 @@ suspend fun swipe(
 ) {
     val pos1 = repairXY(x1, y1, "swipe")
     val pos2 = repairXY(x2, y2, "swipe")
-    performSwipe(context, pos1, pos2, displayId, durationMs)
+    performSwipe(pos1, pos2, displayId, durationMs)
 }
 
 suspend fun type(txt: String, displayId: Int? = null, clear: Boolean = true) {
@@ -269,7 +263,13 @@ suspend fun type(txt: String, displayId: Int? = null, clear: Boolean = true) {
         val encoded = Base64.encodeToString(txt.toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
         suInstance.execute("am broadcast -a ADB_INPUT_B64 --es msg $encoded")
     } else {
-        FloatingWindowService.performAutoInput(txt, displayId!!, clear)
+        if (!FloatingWindowService.performAutoInput(txt, displayId!!, clear)) {
+            uiError(
+                "type",
+                "Failed to input text on virtual display",
+                "Ensure accessibility service is enabled."
+            )
+        }
     }
 }
 
@@ -325,13 +325,11 @@ suspend fun swipeUntil(
         )
         currentAppPackageName = resolvedPkg
         if (onScreenText.contains(txt, ignoreCase = true)) {
-            AgentController.recordToolNote("Found '$txt', swipe count: $swipesDone")
             return true
         }
         if (onScreenText == lastLayout) {
             stuckCount++
             if (stuckCount >= 3) {
-                AgentController.recordToolNote("Not found (reached end after $swipesDone swipes)")
                 return false
             }
         } else {
@@ -339,7 +337,7 @@ suspend fun swipeUntil(
         }
         lastLayout = onScreenText
 
-        performSwipe(context, pos1, pos2, displayId, durationMs = null)
+        performSwipe(pos1, pos2, displayId, durationMs = null)
         CPUFreq.waitForPageStable(packageName = currentAppPackageName, stableCount = 2)
         swipesDone++
     }
@@ -350,19 +348,13 @@ suspend fun swipeUntil(
         initialPackageName = currentAppPackageName,
         fastMatchText = txt
     )
-    if (finalText.contains(txt, ignoreCase = true)) {
-        AgentController.recordToolNote("Found '$txt', swipe count: $maxSwipes")
-        return true
-    }
-    AgentController.recordToolNote("Not found (reached maxSwipes=$maxSwipes)")
-    return false
+    return finalText.contains(txt, ignoreCase = true)
 }
 
 internal suspend fun swipeToEdgeInternal(
     maxSwipes: Int = 20,
     captureScreenText: suspend () -> String,
-    performSwipeAction: suspend () -> Unit,
-    recordNote: (String) -> Unit = { AgentController.recordToolNote(it) }
+    performSwipeAction: suspend () -> Unit
 ): Boolean {
     var swipesDone = 0
     var lastLayout = ""
@@ -374,7 +366,6 @@ internal suspend fun swipeToEdgeInternal(
         if (onScreenText == lastLayout) {
             stuckCount++
             if (stuckCount >= 3) {
-                recordNote("Reached edge after ${(swipesDone - 3).coerceIn(0..maxSwipes)} swipes")
                 return true
             }
         } else {
@@ -387,12 +378,7 @@ internal suspend fun swipeToEdgeInternal(
     }
 
     val finalText = captureScreenText()
-    if (finalText == lastLayout && stuckCount + 1 >= 3) {
-        recordNote("Reached edge after $maxSwipes swipes")
-        return true
-    }
-    recordNote("Did not reach edge (reached maxSwipes=$maxSwipes)")
-    return false
+    return finalText == lastLayout && stuckCount + 1 >= 3
 }
 
 suspend fun swipeToEdge(
@@ -415,7 +401,7 @@ suspend fun swipeToEdge(
         currentAppPackageName = resolvedPkg
         text
     }, performSwipeAction = {
-        performSwipe(context, pos1, pos2, displayId, durationMs = null)
+        performSwipe(pos1, pos2, displayId, durationMs = null)
         CPUFreq.waitForPageStable(packageName = currentAppPackageName, stableCount = 2)
     })
 }
@@ -428,15 +414,15 @@ suspend fun enter(displayId: Int? = null) {
     }
 }
 
-private suspend fun resolveAppPackage(app: String): String {
+private suspend fun resolveAppPackage(fn: String, app: String): String {
     ensureAppsInit(SharedState.appContext)
     return getPackageName(app)
-        ?: if (pkgExist(app)) app else throw IllegalArgumentException("$app does not exist")
+        ?: if (pkgExist(app)) app else uiError(fn, "'$app' does not exist")
 }
 
 suspend fun launch(app: String, displayId: Int? = null) {
     lastMarker = null
-    val packageName = resolveAppPackage(app)
+    val packageName = resolveAppPackage("launch", app)
     if (displayId != null) InputControlUtils.moveAppToDisplay(packageName, displayId)
     else ShellExecutor.getInstance()
         .execute("am start --display 0 -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -f 0x10200000 -n $(cmd package resolve-activity --brief $packageName | tail -n 1)")
@@ -446,7 +432,7 @@ suspend fun launch(app: String, displayId: Int? = null) {
 
 suspend fun forceStop(app: String) {
     lastMarker = null
-    val packageName = resolveAppPackage(app)
+    val packageName = resolveAppPackage("forceStop", app)
     val res = ShellExecutor.getInstance().execute("am force-stop '$packageName'")
     if (res.exitCode != 0 || res.stderr.contains("Error:", ignoreCase = true)) {
         uiError("forceStop", "Failed to force stop '$app' ($packageName)")
