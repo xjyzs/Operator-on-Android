@@ -18,7 +18,7 @@ android {
         minSdk = 27
         targetSdk = 37
         versionCode = 12
-        versionName = "3.0 Alpha 9"
+        versionName = "3.0 Alpha 10"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         androidResources.localeFilters += listOf("zh", "en")

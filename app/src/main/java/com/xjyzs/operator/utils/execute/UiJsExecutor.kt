@@ -69,8 +69,8 @@ interface UiActionDriver {
     suspend fun waitForPageStable() {}
     suspend fun resolveNodeTarget(id: Int, refresh: Boolean = true): ResolvedNode
 
-    fun findNodeId(query: String, exact: Boolean = false): Int?
-    fun findNodeIds(query: String, exact: Boolean = false): List<Int>
+    suspend fun findNodeId(query: String, exact: Boolean = false): Int?
+    suspend fun findNodeIds(query: String, exact: Boolean = false): List<Int>
     fun onTap(nodeText: String) {}
     fun onTap() {}
     suspend fun tap(x: Float, y: Float)
@@ -141,11 +141,29 @@ class DeviceUiActionDriver(
         )
     }
 
-    override fun findNodeId(query: String, exact: Boolean): Int? =
-        AgentController.uiTreeTracker.findTargetId(query, exact)
+    private suspend fun refreshLiveUiTree() {
+        val currentAppPackageName = getCurrentPkgOrNull(displayId)
+        ensureAppsInit(ctx)
+        val currentHomePackage = getDefaultLauncherPackage(context = ctx)
+        if (currentAppPackageName == null || currentAppPackageName == "com.xjyzs.operator" || currentAppPackageName == currentHomePackage) {
+            AgentController.uiTreeTracker.reset()
+            return
+        }
+        val raw = withContext(Dispatchers.IO) {
+            FloatingWindowService.getRawLayout(displayId, currentAppPackageName)
+        }
+        AgentController.uiTreeTracker.refresh(raw, currentAppPackageName)
+    }
 
-    override fun findNodeIds(query: String, exact: Boolean): List<Int> =
-        AgentController.uiTreeTracker.findTargetIds(query, exact)
+    override suspend fun findNodeId(query: String, exact: Boolean): Int? {
+        refreshLiveUiTree()
+        return AgentController.uiTreeTracker.findTargetId(query, exact)
+    }
+
+    override suspend fun findNodeIds(query: String, exact: Boolean): List<Int> {
+        refreshLiveUiTree()
+        return AgentController.uiTreeTracker.findTargetIds(query, exact)
+    }
 
     override suspend fun tap(x: Float, y: Float) = tap(ctx, x, y, displayId)
     override suspend fun longPress(x: Float, y: Float, holdSec: Float) =
@@ -227,6 +245,7 @@ class UiActionSession(
     private val actionMutex = Mutex()
     private var hasActed = false
     private var lastAction = ""
+    private var settledAfterAction = false
     private var observeCalled = false
 
     private val capturedScreenshots = mutableListOf<InlineImageItem>()
@@ -259,6 +278,7 @@ class UiActionSession(
             block().also {
                 hasActed = true
                 lastAction = name
+                settledAfterAction = false
             }
         }
 
@@ -270,12 +290,24 @@ class UiActionSession(
 
     suspend fun getIdByText(args: Array<Any?>): Int? {
         val (query, exact) = parseFindArgs("getIdByText", args)
-        return readLocked { driver.findNodeId(query, exact) }
+        return readLocked {
+            if (hasActed && lastAction != "wait" && !settledAfterAction) {
+                delayFn(shortDelayMs)
+                settledAfterAction = true
+            }
+            driver.findNodeId(query, exact)
+        }
     }
 
     suspend fun getIdsByText(args: Array<Any?>): List<Int> {
         val (query, exact) = parseFindArgs("getIdsByText", args)
-        return readLocked { driver.findNodeIds(query, exact) }
+        return readLocked {
+            if (hasActed && lastAction != "wait" && !settledAfterAction) {
+                delayFn(shortDelayMs)
+                settledAfterAction = true
+            }
+            driver.findNodeIds(query, exact)
+        }
     }
 
     suspend fun tapNode(args: Array<Any?>) {
@@ -436,6 +468,7 @@ class UiActionSession(
         val obs = driver.observe(spec)
         hasActed = false
         lastAction = "observe"
+        settledAfterAction = false
         if (obs.screenshot != null) capturedScreenshots += obs.screenshot
         val note = formatObservationToolNote(obs.uiText, obs.screenshot != null)
         if (note.isNotEmpty()) consoleLogs += note

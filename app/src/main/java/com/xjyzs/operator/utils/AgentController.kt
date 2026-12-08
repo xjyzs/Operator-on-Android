@@ -25,7 +25,6 @@ import com.xjyzs.operator.utils.data.toApiMessages
 import com.xjyzs.operator.utils.execute.ActionFeedback
 import com.xjyzs.operator.utils.execute.AgentTools
 import com.xjyzs.operator.utils.execute.CPUFreq
-import com.xjyzs.operator.utils.execute.CapturedLayout
 import com.xjyzs.operator.utils.execute.DeviceUiActionDriver
 import com.xjyzs.operator.utils.execute.MESSAGE_USING_LAUNCH
 import com.xjyzs.operator.utils.execute.ShellExecutor
@@ -186,7 +185,7 @@ Today: ${LocalDate.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd (EEE)", 
                 preparedBranchWithoutAppend = true
                 UiJsExecutor.reset()
             } else {
-                ChatRepository.removeTrailing { it.role == Role.USER }
+                ChatRepository.removeTrailing { it.role == Role.USER && "<user_task>" !in it.text }
             }
             lastMarker = null
             ActionFeedback.reset()
@@ -240,10 +239,8 @@ Today: ${LocalDate.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd (EEE)", 
             if (e is CancellationException || !currentCoroutineContext().isActive) {
                 if (preparedBranchWithoutAppend) {
                     withContext(NonCancellable) { ChatRepository.restoreActiveBranch() }
-                    onCancelled(removeTrailingUser = false)
-                } else {
-                    onCancelled()
                 }
+                onCancelled()
             } else {
                 if (preparedBranchWithoutAppend) {
                     withContext(NonCancellable) { ChatRepository.restoreActiveBranch() }
@@ -601,20 +598,17 @@ Today: ${LocalDate.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd (EEE)", 
         }
     }
 
-    private suspend fun onCancelled(removeTrailingUser: Boolean = true) =
-        withContext(NonCancellable) {
-            ChatRepository.settle(Status.CANCELLED)
-            if (removeTrailingUser) {
-                ChatRepository.removeTrailing(restoreSiblingIfEmpty = true) { it.role == Role.USER }
-            }
-            restoreIme()
-            resetTouchThrough()
-            setState(RunningState.STOP)
-            NotificationUtils.hideTime()
-            NotificationUtils.update(
-                ctx, ctx.getString(R.string.cancelled), ctx.getString(R.string.cancelled)
-            )
-        }
+    private suspend fun onCancelled() = withContext(NonCancellable) {
+        ChatRepository.settle(Status.CANCELLED)
+        ChatRepository.removeTrailing { it.role == Role.USER && "<user_task>" !in it.text }
+        restoreIme()
+        resetTouchThrough()
+        setState(RunningState.STOP)
+        NotificationUtils.hideTime()
+        NotificationUtils.update(
+            ctx, ctx.getString(R.string.cancelled), ctx.getString(R.string.cancelled)
+        )
+    }
 
     private suspend fun handleError(e: Exception) = withContext(NonCancellable) {
         ChatRepository.settle(Status.ERROR)

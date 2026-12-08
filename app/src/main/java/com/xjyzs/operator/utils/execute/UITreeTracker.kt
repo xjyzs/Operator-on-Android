@@ -54,6 +54,10 @@ class UITreeTracker {
     private var prevPackage: String? = null
     private var nextId: Int = 0
     private var hasBaseline: Boolean = false
+    private var emittedElements: List<TrackedElement> = emptyList()
+    private var emittedPackage: String? = null
+    private var hasEmittedBaseline: Boolean = false
+    private var needsEmittedRematch: Boolean = false
 
     @Synchronized
     fun reset() {
@@ -63,6 +67,10 @@ class UITreeTracker {
         prevPackage = null
         nextId = 0
         hasBaseline = false
+        emittedElements = emptyList()
+        emittedPackage = null
+        hasEmittedBaseline = false
+        needsEmittedRematch = false
     }
 
     @Synchronized
@@ -171,11 +179,88 @@ class UITreeTracker {
         if (id != null) "$id $rendered" else rendered
 
     @Synchronized
+    fun refresh(captured: CapturedLayout, packageName: String) {
+        if (captured.errorText != null) return
+        assignTrackedElements(captured.elements, packageName)
+        needsEmittedRematch = true
+    }
+
+    @Synchronized
     fun format(captured: CapturedLayout, packageName: String, mode: UIMode): String {
         if (mode == UIMode.NONE) return ""
         if (captured.errorText != null) return captured.errorText
 
         val curr = captured.elements
+        val prevEmitted = emittedElements
+        val prevEmittedPkg = emittedPackage
+        val hadEmitted = hasEmittedBaseline
+        val wasRefreshedSinceEmit = needsEmittedRematch
+
+        val (newTracked, directMatchCurrToPrev) = assignTrackedElements(curr, packageName)
+
+        emittedElements = newTracked
+        emittedPackage = packageName
+        hasEmittedBaseline = true
+        needsEmittedRematch = false
+
+        if (!hadEmitted || mode == UIMode.FULL) {
+            return newTracked.joinToString("\n") { formatLine(it.id, it.el.rendered) }
+        }
+
+        val isSameEmittedPackage = prevEmittedPkg == null || prevEmittedPkg == packageName
+        val matchCurrToEmitted = when {
+            !isSameEmittedPackage -> emptyMap()
+            !wasRefreshedSinceEmit -> directMatchCurrToPrev
+            else -> matchTrackedAgainstEmitted(prevEmitted, newTracked)
+        }
+        val matchedPrevIndices = HashSet<Int>(matchCurrToEmitted.values)
+
+        var unchangedCount = 0
+        var modifiedCount = 0
+        for ((currIdx, prevIdx) in matchCurrToEmitted) {
+            if (newTracked[currIdx].el.rendered == prevEmitted[prevIdx].el.rendered) {
+                unchangedCount++
+            } else {
+                modifiedCount++
+            }
+        }
+        val matchedCount = matchCurrToEmitted.size
+        val removedCount = prevEmitted.size - matchedCount
+        val addedCount = newTracked.size - matchedCount
+
+        val useFull =
+            mode == UIMode.AUTO && (!isSameEmittedPackage || newTracked.isEmpty() || prevEmitted.isEmpty() || matchedCount == 0 || run {
+                val changedCount = removedCount + modifiedCount + addedCount
+                val totalMax = maxOf(prevEmitted.size, newTracked.size)
+                changedCount >= newTracked.size * 0.7 || unchangedCount * 10 < totalMax * 3
+            })
+
+        if (useFull) {
+            return newTracked.joinToString("\n") { formatLine(it.id, it.el.rendered) }
+        }
+
+        val lines = ArrayList<String>(removedCount + modifiedCount + addedCount)
+        for (pIdx in prevEmitted.indices) {
+            if (pIdx !in matchedPrevIndices) {
+                val p = prevEmitted[pIdx]
+                lines.add("- ${formatLine(p.id, p.el.rendered)}")
+            }
+        }
+        for (cIdx in newTracked.indices) {
+            val tracked = newTracked[cIdx]
+            val prevIdx = matchCurrToEmitted[cIdx]
+            if (prevIdx == null) {
+                lines.add("+ ${formatLine(tracked.id, tracked.el.rendered)}")
+            } else if (tracked.el.rendered != prevEmitted[prevIdx].el.rendered) {
+                lines.add("~ ${formatLine(tracked.id, tracked.el.rendered)}")
+            }
+        }
+        return if (lines.isNotEmpty()) lines.joinToString("\n") else ""
+    }
+
+    private fun assignTrackedElements(
+        curr: List<UIElement>, packageName: String
+    ): Pair<List<TrackedElement>, Map<Int, Int>> {
         if (!hasBaseline) {
             retiredByPackage.clear()
             nextId = 0
@@ -187,7 +272,7 @@ class UITreeTracker {
             prevById = tracked.mapNotNull { t -> t.id?.let { it to t } }.toMap()
             prevPackage = packageName
             hasBaseline = true
-            return tracked.joinToString("\n") { formatLine(it.id, it.el.rendered) }
+            return tracked to emptyMap()
         }
 
         val oldPrev = prevElements
@@ -205,28 +290,6 @@ class UITreeTracker {
         }
 
         val matchCurrToPrev = if (isSamePackage) matchElements(oldPrev, curr) else emptyMap()
-        val matchedPrevIndices = HashSet<Int>(matchCurrToPrev.values)
-
-        var unchangedCount = 0
-        var modifiedCount = 0
-        for ((currIdx, prevIdx) in matchCurrToPrev) {
-            if (curr[currIdx].rendered == oldPrev[prevIdx].el.rendered) {
-                unchangedCount++
-            } else {
-                modifiedCount++
-            }
-        }
-        val matchedCount = matchCurrToPrev.size
-        val removedCount = oldPrev.size - matchedCount
-        val addedCount = curr.size - matchedCount
-
-        val useFull = mode == UIMode.FULL || (mode == UIMode.AUTO && (
-            !isSamePackage || curr.isEmpty() || oldPrev.isEmpty() || matchedCount == 0 || run {
-                val changedCount = removedCount + modifiedCount + addedCount
-                val totalMax = maxOf(oldPrev.size, curr.size)
-                changedCount >= curr.size * 0.7 || unchangedCount * 10 < totalMax * 3
-            }
-        ))
 
         val usedIds = HashSet<Int>(curr.size * 2)
         for (prevIdx in matchCurrToPrev.values) {
@@ -285,28 +348,43 @@ class UITreeTracker {
         prevById = newTracked.mapNotNull { t -> t.id?.let { it to t } }.toMap()
         prevPackage = packageName
         hasBaseline = true
+        return newTracked to matchCurrToPrev
+    }
 
-        if (useFull) {
-            return newTracked.joinToString("\n") { formatLine(it.id, it.el.rendered) }
+    private fun matchTrackedAgainstEmitted(
+        emitted: List<TrackedElement>, newTracked: List<TrackedElement>
+    ): Map<Int, Int> {
+        if (emitted.isEmpty() || newTracked.isEmpty()) return emptyMap()
+        val emittedIdxById = HashMap<Int, Int>(emitted.size * 2)
+        for (pIdx in emitted.indices) {
+            emitted[pIdx].id?.let { emittedIdxById[it] = pIdx }
         }
-
-        val lines = ArrayList<String>(removedCount + modifiedCount + addedCount)
-        for (pIdx in oldPrev.indices) {
-            if (pIdx !in matchedPrevIndices) {
-                val p = oldPrev[pIdx]
-                lines.add("- ${formatLine(p.id, p.el.rendered)}")
-            }
-        }
+        val result = HashMap<Int, Int>(minOf(emitted.size, newTracked.size) * 2)
+        val usedPrev = BooleanArray(emitted.size)
+        var hasUnmatchedNullCurr = false
         for (cIdx in newTracked.indices) {
-            val tracked = newTracked[cIdx]
-            val prevIdx = matchCurrToPrev[cIdx]
-            if (prevIdx == null) {
-                lines.add("+ ${formatLine(tracked.id, tracked.el.rendered)}")
-            } else if (tracked.el.rendered != oldPrev[prevIdx].el.rendered) {
-                lines.add("~ ${formatLine(tracked.id, tracked.el.rendered)}")
+            val id = newTracked[cIdx].id
+            if (id == null) {
+                hasUnmatchedNullCurr = true
+                continue
+            }
+            val pIdx = emittedIdxById[id]
+            if (pIdx != null && !usedPrev[pIdx]) {
+                result[cIdx] = pIdx
+                usedPrev[pIdx] = true
             }
         }
-        return if (lines.isNotEmpty()) lines.joinToString("\n") else ""
+        if (hasUnmatchedNullCurr && emitted.indices.any { pIdx -> emitted[pIdx].id == null && !usedPrev[pIdx] }) {
+            val currEls = newTracked.map { it.el }
+            val fallbackMatches = matchElements(emitted, currEls)
+            for ((cIdx, pIdx) in fallbackMatches) {
+                if (cIdx !in result && !usedPrev[pIdx] && newTracked[cIdx].id == null && emitted[pIdx].id == null) {
+                    result[cIdx] = pIdx
+                    usedPrev[pIdx] = true
+                }
+            }
+        }
+        return result
     }
 
     private fun trimRetiredMap(map: LinkedHashMap<Int, UIElement>) {
@@ -516,13 +594,11 @@ class UITreeTracker {
                     )] == 1 && currRowKeyCounts[rowElementKey(c)] == 1 && (p.effectiveResId == c.effectiveResId || p.label == c.label || (p.treePath.isNotEmpty() && p.treePath == c.treePath))
                 val isUniqueLabel =
                     !pTrivial && !cTrivial && p.label == c.label && prevLabelCounts[p.label] == 1 && currLabelCounts[c.label] == 1 && typesCompatibleForSameLabel(
-                        p.type,
-                        c.type
+                        p.type, c.type
                     ) && similarSize(p, c)
                 val isUniqueRes =
                     pResId.isNotEmpty() && pResId == c.effectiveResId && prevResIdCounts[pResId] == 1 && currResIdCounts[pResId] == 1 && typesCompatibleForIdHint(
-                        p.type,
-                        c.type
+                        p.type, c.type
                     ) && similarSize(p, c)
                 if (isUniqueRow || isUniqueLabel || isUniqueRes) {
                     val key = p.scrollContainerId.ifEmpty { DEFAULT_SCROLL_KEY }
@@ -818,8 +894,7 @@ class UITreeTracker {
                 return 122.0 + iou * 10.0 - dist / 2000.0
             }
             if (p.interactive && c.interactive && typesCompatibleForIdHint(
-                    p.type,
-                    c.type
+                    p.type, c.type
                 ) && (iou >= 0.45 || (similarSize(p, c) && dx <= 60))
             ) {
                 return 94.0 + iou * 10.0 - dist / 1500.0
@@ -831,8 +906,7 @@ class UITreeTracker {
             if (!pTrivial && !cTrivial && p.label == c.label && iou >= 0.85) {
                 // 允许合并节点等情况下的极高重合度同文案匹配
             } else if (!p.inScroll && sameParentPath && p.interactive && c.interactive && typesCompatibleForIdHint(
-                    p.type,
-                    c.type
+                    p.type, c.type
                 ) && iou >= 0.7 && dist <= 35.0 && (currResIdCounts[pRes]
                     ?: 0) == 0 && (prevResIdCounts[cRes] ?: 0) == 0
             ) {
