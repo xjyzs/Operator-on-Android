@@ -151,18 +151,18 @@ object ActionFeedback {
 
         return when {
             // 一般滚动
-            ratio in 0.45f..1.4f -> {
+            ratio in 0.8f..1.15f -> {
                 deadDirs.clear()
                 deadTaps.clear()
                 ""
             }
             // 快速滚动
-            ratio > 1.4f -> {
+            ratio > 1.15f -> {
                 deadDirs.clear()
                 deadTaps.clear()
                 String.format(
                     Locale.US,
-                    "Content scrolled %.0f%% (exceeded %.0f%% drag due to fling inertia); pass a larger duration for finer control.\n",
+                    "Content scrolled %.0f%% (exceeded %.0f%% drag due to fling inertia).\n",
                     movedPct,
                     expectedPct
                 )
@@ -173,7 +173,7 @@ object ActionFeedback {
                 deadTaps.clear()
                 String.format(
                     Locale.US,
-                    "Content scrolled %.0f%% (of %.0f%% drag); swipe further if more items remain.\n",
+                    "Content scrolled %.0f%% (of %.0f%% drag).\n",
                     movedPct,
                     expectedPct
                 )

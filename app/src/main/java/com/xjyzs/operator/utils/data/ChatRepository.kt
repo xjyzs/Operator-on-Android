@@ -35,11 +35,12 @@ object ChatRepository {
     private val initMutex = Mutex()
     private val repoMutex = Mutex()
     private lateinit var dao: MessageDao
-    private lateinit var tokensDao: SessionTokensDao
+    private lateinit var tokensDao: TokensDao
     private var pref: SharedPreferences? = null
     private var sessionId = 1L
 
     private var allSessionMessages: List<ChatMessage> = emptyList()
+    private val sessionTokensByMessageId = mutableMapOf<Long, MessageTokens>()
     private val preferredChild = mutableMapOf<Long, Long>()
 
     private val _currentSessionId = MutableStateFlow(1L)
@@ -69,7 +70,7 @@ object ChatRepository {
             pref = appContext.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
             val db = AppDatabase.get(appContext)
             dao = db.messageDao()
-            tokensDao = db.sessionTokensDao()
+            tokensDao = db.tokensDao()
             dao.fixStreaming()
             val savedSid = pref?.getLong(KEY_LAST_SESSION_ID, -1L) ?: -1L
             val allIds = dao.allSessionIds()
@@ -87,7 +88,10 @@ object ChatRepository {
         _currentSessionId.value = sid
         saveSessionId(sid)
         preferredChild.clear()
-        _sessionTokens.value = tokensDao.get(sid)?.toModel() ?: SessionTokens()
+        sessionTokensByMessageId.clear()
+        tokensDao.allInSession(sid).forEach { entity ->
+            sessionTokensByMessageId[entity.messageId] = entity.toModel()
+        }
         allSessionMessages = dao.allInSession(sid).map { it.toModel() }
         repairAndApplyActivePathLocked()
     }
@@ -153,8 +157,10 @@ object ChatRepository {
 
     private fun applyPathLocked(path: List<ChatMessage>, branches: Map<Long, BranchInfo>) {
         // 窗口必须从 USER 开始，否则可能切断 assistant(tool_calls) 与 tool 的配对
-        _messages.value = path.dropWhile { it.role != Role.USER }
+        val active = path.dropWhile { it.role != Role.USER }
+        _messages.value = active
         _branchInfo.value = branches
+        _sessionTokens.value = aggregateBranchTokens(active, sessionTokensByMessageId)
     }
 
     /** 给没有回应的 tool_call 补一条 cancelled，否则下次请求 400 */
@@ -188,6 +194,7 @@ object ChatRepository {
                 preferredChild.remove(0L)
                 _messages.value = emptyList()
                 _branchInfo.value = emptyMap()
+                _sessionTokens.value = SessionTokens()
                 return
             }
             val byId = allSessionMessages.associateBy { it.id }
@@ -298,14 +305,21 @@ object ChatRepository {
                 preferredChild.remove(last.parentId)
             }
             dao.delete(last.id)
+            if (sessionTokensByMessageId.remove(last.id) != null) {
+                tokensDao.deleteByMessageId(last.id)
+            }
             removedAny = true
         }
-        if (removedAny && restoreSiblingIfEmpty) {
-            val tipId = _messages.value.lastOrNull()?.id ?: 0L
-            if (allSessionMessages.any { it.parentId == tipId }) {
-                val (path, branches) = computeActivePathLocked()
-                applyPathLocked(path, branches)
+        if (removedAny) {
+            if (restoreSiblingIfEmpty) {
+                val tipId = _messages.value.lastOrNull()?.id ?: 0L
+                if (allSessionMessages.any { it.parentId == tipId }) {
+                    val (path, branches) = computeActivePathLocked()
+                    applyPathLocked(path, branches)
+                    return
+                }
             }
+            _sessionTokens.value = aggregateBranchTokens(_messages.value, sessionTokensByMessageId)
         }
     }
 
@@ -343,6 +357,7 @@ object ChatRepository {
             _currentSessionId.value = sessionId
             saveSessionId(sessionId)
             allSessionMessages = emptyList()
+            sessionTokensByMessageId.clear()
             preferredChild.clear()
             _messages.value = emptyList()
             _branchInfo.value = emptyMap()
@@ -369,7 +384,7 @@ object ChatRepository {
         ready.await()
         val isCurrent = repoMutex.withLock {
             dao.deleteSession(sid)
-            tokensDao.delete(sid)
+            tokensDao.deleteSession(sid)
             sessionId == sid
         }
         if (isCurrent) {
@@ -377,35 +392,72 @@ object ChatRepository {
         }
     }
 
-    suspend fun recordSessionTokens(
+    suspend fun recordMessageTokens(
         targetSessionId: Long,
+        messageId: Long,
         completionTokens: Long,
         promptTokens: Long,
         cachedTokens: Long,
+        contextTokens: Long = 0L,
         generationDurationNs: Long,
         ttftNs: Long,
         hasTtft: Boolean
     ) {
         ready.await()
+        val entry = MessageTokens(
+            messageId = messageId,
+            sessionId = targetSessionId,
+            completionTokens = completionTokens,
+            promptTokens = promptTokens,
+            cachedTokens = cachedTokens,
+            contextTokens = contextTokens,
+            generationDurationNs = generationDurationNs,
+            ttftNs = ttftNs,
+            hasTtft = hasTtft
+        )
         repoMutex.withLock {
-            val current = if (targetSessionId == sessionId) {
-                _sessionTokens.value
-            } else {
-                tokensDao.get(targetSessionId)?.toModel() ?: SessionTokens()
-            }
-            val updated = SessionTokens(
-                completionTokens = current.completionTokens + completionTokens,
-                promptTokens = current.promptTokens + promptTokens,
-                cachedTokens = current.cachedTokens + cachedTokens,
-                generationDurationNs = current.generationDurationNs + generationDurationNs,
-                ttftTotalNs = current.ttftTotalNs + (if (hasTtft) ttftNs else 0L),
-                ttftCount = current.ttftCount + (if (hasTtft) 1L else 0L)
-            )
-            tokensDao.upsert(updated.toEntity(targetSessionId))
+            tokensDao.upsert(entry.toEntity())
             if (targetSessionId == sessionId) {
-                _sessionTokens.value = updated
+                sessionTokensByMessageId[messageId] = entry
+                _sessionTokens.value = aggregateBranchTokens(_messages.value, sessionTokensByMessageId)
             }
         }
+    }
+
+    internal fun aggregateBranchTokens(
+        messages: List<ChatMessage>,
+        tokensByMessageId: Map<Long, MessageTokens>
+    ): SessionTokens {
+        var completionTokens = 0L
+        var promptTokens = 0L
+        var cachedTokens = 0L
+        var contextTokens = 0L
+        var generationDurationNs = 0L
+        var ttftTotalNs = 0L
+        var ttftCount = 0L
+        for (m in messages) {
+            val t = tokensByMessageId[m.id] ?: continue
+            completionTokens += t.completionTokens
+            promptTokens += t.promptTokens
+            cachedTokens += t.cachedTokens
+            if (t.contextTokens > 0L) {
+                contextTokens = t.contextTokens
+            }
+            generationDurationNs += t.generationDurationNs
+            if (t.hasTtft) {
+                ttftTotalNs += t.ttftNs
+                ttftCount += 1L
+            }
+        }
+        return SessionTokens(
+            completionTokens = completionTokens,
+            promptTokens = promptTokens,
+            cachedTokens = cachedTokens,
+            contextTokens = contextTokens,
+            generationDurationNs = generationDurationNs,
+            ttftTotalNs = ttftTotalNs,
+            ttftCount = ttftCount
+        )
     }
 
     suspend fun getAllSessionIds(): List<Long> {

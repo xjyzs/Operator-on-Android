@@ -811,6 +811,12 @@ fun LeftDrawerContent(
     }
 }
 
+internal fun formatTokenCount(count: Long): String = when {
+    count >= 1_000_000L -> String.format(Locale.US, "%.2fM", count / 1_000_000.0)
+    count >= 1_000L -> String.format(Locale.US, "%.2fK", count / 1_000.0)
+    else -> count.toString()
+}
+
 @Composable
 fun RightDrawerContent(
     usesVirtualScreen: Boolean,
@@ -928,7 +934,7 @@ fun RightDrawerContent(
                             modifier = Modifier.padding(start = 4.dp)
                         )
                         Text(
-                            sessionTokens.promptTokens.toString(),
+                            formatTokenCount(sessionTokens.promptTokens),
                             fontSize = 18.sp,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -943,7 +949,7 @@ fun RightDrawerContent(
                             modifier = Modifier.padding(start = 4.dp)
                         )
                         Text(
-                            sessionTokens.completionTokens.toString(),
+                            formatTokenCount(sessionTokens.completionTokens),
                             fontSize = 18.sp,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -955,13 +961,13 @@ fun RightDrawerContent(
                 Row(modifier = Modifier.fillMaxWidth()) {
                     Column(Modifier.weight(1f)) {
                         Text(
-                            stringResource(R.string.cache_label),
+                            stringResource(R.string.context_length_label),
                             color = MaterialTheme.colorScheme.secondary,
                             fontSize = 13.sp,
                             modifier = Modifier.padding(start = 4.dp)
                         )
                         Text(
-                            sessionTokens.cachedTokens.toString(),
+                            formatTokenCount(sessionTokens.contextTokens),
                             fontSize = 18.sp,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,

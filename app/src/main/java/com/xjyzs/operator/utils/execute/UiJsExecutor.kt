@@ -64,6 +64,7 @@ data class JsExecutionOutcome(
 }
 
 interface UiActionDriver {
+    suspend fun waitForPageStable() {}
     suspend fun resolveNodeTarget(id: Int, refresh: Boolean = true): ResolvedNode
 
     fun findNodeId(query: String, exact: Boolean = false): Int?
@@ -79,7 +80,7 @@ interface UiActionDriver {
         x1: Float, y1: Float, x2: Float, y2: Float, maxSwipes: Int
     ): Boolean
 
-    suspend fun type(text: String, afterTap: Boolean, clear: Boolean = true)
+    suspend fun type(text: String, clear: Boolean = true)
     suspend fun key(keyCodes: IntArray)
     suspend fun launch(app: String)
     suspend fun forceStop(app: String)
@@ -95,6 +96,10 @@ class DeviceUiActionDriver(
     private val displayId: Int?,
     private val usesVirtualDisplay: Boolean = displayId != null
 ) : UiActionDriver {
+    override suspend fun waitForPageStable() {
+        CPUFreq.waitForPageStable(packageName = getCurrentPkgOrNull(displayId).orEmpty())
+    }
+
     override suspend fun resolveNodeTarget(id: Int, refresh: Boolean): ResolvedNode {
         if (AgentController.uiTreeTracker.resolveTargetDetail(id) == null) {
             uiError(
@@ -140,8 +145,7 @@ class DeviceUiActionDriver(
         x1: Float, y1: Float, x2: Float, y2: Float, maxSwipes: Int
     ): Boolean = swipeToEdge(ctx, x1, y1, x2, y2, maxSwipes, displayId)
 
-    override suspend fun type(text: String, afterTap: Boolean, clear: Boolean) {
-        if (afterTap) CPUFreq.waitForPageStable(packageName = getCurrentPkg(displayId))
+    override suspend fun type(text: String, clear: Boolean) {
         type(text, displayId, clear)
     }
 
@@ -204,6 +208,9 @@ class UiActionSession(
             currentCoroutineContext().ensureActive()
             if (hasActed && lastAction != "wait" && name != "wait") {
                 delayFn(shortDelayMs)
+            }
+            if (name != "wait") {
+                driver.waitForPageStable()
             }
             block().also {
                 hasActed = true
@@ -310,9 +317,7 @@ class UiActionSession(
         val text = args.requireString("type", 0, "text")
         val clear = args.getOrNull(1).optBoolean("type", "clear", true)
         runAction("type") {
-            driver.type(
-                text, afterTap = lastAction == "tap" || lastAction == "tapNode", clear = clear
-            )
+            driver.type(text, clear = clear)
             executedActions += "type(\"${text.preview()}\")"
         }
     }

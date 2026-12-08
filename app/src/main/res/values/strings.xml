@@ -48,7 +48,7 @@
     <string name="input_label">输入</string>
     <string name="image_label">图片</string>
     <string name="cache_hit_label">缓存命中</string>
-    <string name="cache_label">缓存</string>
+    <string name="context_length_label">上下文长度</string>
     <string name="output_speed_label">输出速度</string>
     <string name="avg_ttft_label">首 Token 平均</string>
     <string name="model_label">模型</string>

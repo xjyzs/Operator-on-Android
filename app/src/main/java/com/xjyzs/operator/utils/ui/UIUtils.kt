@@ -458,6 +458,15 @@ fun ToolCallItem(call: ToolCall, result: String?, isMainScreen: Boolean = false)
 }
 
 
+internal fun filterApps(apps: List<AppInfo>, query: String): List<AppInfo> {
+    val q = query.trim()
+    if (q.isEmpty()) return apps
+    return apps.filter {
+        it.name.contains(q, ignoreCase = true) ||
+            it.packageName.contains(q, ignoreCase = true)
+    }
+}
+
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun AppSelectorDialog(
@@ -501,8 +510,7 @@ fun AppSelectorDialog(
                     }
                 }
                 val filteredApps = remember(displayApps, filter) {
-                    if (filter.isBlank()) displayApps
-                    else displayApps.filter { it.name.contains(filter, ignoreCase = true) }
+                    filterApps(displayApps, filter)
                 }
                 Column {
                     TextField(

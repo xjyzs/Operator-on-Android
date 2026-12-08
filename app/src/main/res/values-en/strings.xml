@@ -48,7 +48,7 @@
     <string name="input_label">Input</string>
     <string name="image_label">Image</string>
     <string name="cache_hit_label">Cache Hit</string>
-    <string name="cache_label">Cache</string>
+    <string name="context_length_label">Context Length</string>
     <string name="output_speed_label">Output Speed</string>
     <string name="avg_ttft_label">Avg TTFT</string>
     <string name="model_label">Model</string>

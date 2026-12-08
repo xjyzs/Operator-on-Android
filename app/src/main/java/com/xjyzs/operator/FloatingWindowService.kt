@@ -175,7 +175,7 @@ class FloatingWindowService : AccessibilityService() {
                 return CapturedLayout(emptyList(), false)
             }
             val service = instance ?: return CapturedLayout(emptyList(), false)
-            return service.captureRawLayout(displayId, cutLongTxt)
+            return service.captureRawLayout(displayId, cutLongTxt, currentAppPackageName)
         }
 
         internal fun extractQueryAffixes(text: String): Pair<String, String> {
@@ -686,25 +686,47 @@ class FloatingWindowService : AccessibilityService() {
 
     override fun onInterrupt() {}
 
-    fun captureRawLayout(displayId: Int? = null, cutLongTxt: Boolean = true): CapturedLayout {
+    fun captureRawLayout(
+        displayId: Int? = null,
+        cutLongTxt: Boolean = true,
+        expectedPackageName: String? = null
+    ): CapturedLayout {
         val rootNode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             val targetId = displayId ?: 0
             val displayWindows = windowsOnAllDisplays.get(targetId) ?: emptyList()
-            var appRoot: AccessibilityNodeInfo? = null
-            var fallbackRoot: AccessibilityNodeInfo? = null
+            var bestRoot: AccessibilityNodeInfo? = null
+            var bestScore = Int.MIN_VALUE
             for (w in displayWindows) {
                 val r = w.root ?: continue
-                if (w.type == AccessibilityWindowInfo.TYPE_APPLICATION) {
-                    appRoot = r
-                    break
+                var score = 0
+                if (w.type == AccessibilityWindowInfo.TYPE_APPLICATION) score += 100
+                if (r.childCount > 0) score += 20
+                if (!expectedPackageName.isNullOrEmpty() && r.packageName?.toString() == expectedPackageName) {
+                    score += 10
                 }
-                if (fallbackRoot == null) fallbackRoot = r else recycleCompat(r)
+                if (w.isActive) score += 4
+                if (w.isFocused) score += 2
+                if (score > bestScore) {
+                    bestRoot?.let { recycleCompat(it) }
+                    bestRoot = r
+                    bestScore = score
+                } else {
+                    recycleCompat(r)
+                }
             }
-            if (appRoot != null) {
-                fallbackRoot?.let { recycleCompat(it) }
-                appRoot
+            if (bestRoot != null && (bestRoot.childCount > 0 || targetId != 0)) {
+                bestRoot
+            } else if (targetId == 0) {
+                val activeRoot = rootInActiveWindow
+                if (activeRoot != null && (bestRoot == null || activeRoot.childCount > 0)) {
+                    bestRoot?.let { recycleCompat(it) }
+                    activeRoot
+                } else {
+                    activeRoot?.let { recycleCompat(it) }
+                    bestRoot
+                }
             } else {
-                fallbackRoot ?: if (targetId == 0) rootInActiveWindow else null
+                bestRoot
             }
         } else {
             rootInActiveWindow

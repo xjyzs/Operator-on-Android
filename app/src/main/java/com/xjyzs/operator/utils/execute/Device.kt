@@ -394,16 +394,20 @@ suspend fun swipeToEdge(
     val pos2 = repairXY(x2, y2, "swipeToEdge")
     var currentAppPackageName = getCurrentPkg(displayId)
 
-    return swipeToEdgeInternal(maxSwipes = maxSwipes, captureScreenText = {
-        val (text, resolvedPkg) = captureReadableScreenText(
-            fn = "swipeToEdge", displayId = displayId, initialPackageName = currentAppPackageName
-        )
-        currentAppPackageName = resolvedPkg
-        text
-    }, performSwipeAction = {
-        performSwipe(pos1, pos2, displayId, durationMs = null)
-        CPUFreq.waitForPageStable(packageName = currentAppPackageName, stableCount = 2)
-    })
+    return try {
+        swipeToEdgeInternal(maxSwipes = maxSwipes, captureScreenText = {
+            val (text, resolvedPkg) = captureReadableScreenText(
+                fn = "swipeToEdge", displayId = displayId, initialPackageName = currentAppPackageName
+            )
+            currentAppPackageName = resolvedPkg
+            text
+        }, performSwipeAction = {
+            performSwipe(pos1, pos2, displayId, durationMs = null)
+            CPUFreq.waitForPageStable(packageName = currentAppPackageName, stableCount = 2)
+        })
+    } finally {
+        lastMarker = null
+    }
 }
 
 suspend fun enter(displayId: Int? = null) {

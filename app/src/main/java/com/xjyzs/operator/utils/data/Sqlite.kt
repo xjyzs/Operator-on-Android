@@ -13,8 +13,6 @@ import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.Update
-import androidx.room.migration.Migration
-import androidx.sqlite.db.SupportSQLiteDatabase
 import com.xjyzs.operator.utils.sharedGson
 
 enum class Role { USER, ASSISTANT, TOOL }
@@ -138,6 +136,7 @@ data class SessionTokens(
     val completionTokens: Long = 0L,
     val promptTokens: Long = 0L,
     val cachedTokens: Long = 0L,
+    val contextTokens: Long = 0L,
     val generationDurationNs: Long = 0L,
     val ttftTotalNs: Long = 0L,
     val ttftCount: Long = 0L
@@ -156,85 +155,91 @@ data class SessionTokens(
         } else 0.0
 }
 
-@Entity(tableName = "session_tokens")
-data class SessionTokensEntity(
-    @PrimaryKey val sessionId: Long,
+@Immutable
+data class MessageTokens(
+    val messageId: Long = 0L,
+    val sessionId: Long = 0L,
+    val completionTokens: Long = 0L,
+    val promptTokens: Long = 0L,
+    val cachedTokens: Long = 0L,
+    val contextTokens: Long = 0L,
+    val generationDurationNs: Long = 0L,
+    val ttftNs: Long = 0L,
+    val hasTtft: Boolean = false
+)
+
+@Entity(
+    tableName = "tokens",
+    indices = [Index(value = ["sessionId"])]
+)
+data class TokensEntity(
+    @PrimaryKey val messageId: Long,
+    val sessionId: Long,
     val completionTokens: Long,
     val promptTokens: Long,
     val cachedTokens: Long,
+    val contextTokens: Long = 0L,
     val generationDurationNs: Long,
-    val ttftTotalNs: Long,
-    val ttftCount: Long
+    val ttftNs: Long,
+    val hasTtft: Boolean
 )
 
-fun SessionTokens.toEntity(sid: Long) = SessionTokensEntity(
-    sessionId = sid,
+fun MessageTokens.toEntity() = TokensEntity(
+    messageId = messageId,
+    sessionId = sessionId,
     completionTokens = completionTokens,
     promptTokens = promptTokens,
     cachedTokens = cachedTokens,
+    contextTokens = contextTokens,
     generationDurationNs = generationDurationNs,
-    ttftTotalNs = ttftTotalNs,
-    ttftCount = ttftCount
+    ttftNs = ttftNs,
+    hasTtft = hasTtft
 )
 
-fun SessionTokensEntity.toModel() = SessionTokens(
+fun TokensEntity.toModel() = MessageTokens(
+    messageId = messageId,
+    sessionId = sessionId,
     completionTokens = completionTokens,
     promptTokens = promptTokens,
     cachedTokens = cachedTokens,
+    contextTokens = contextTokens,
     generationDurationNs = generationDurationNs,
-    ttftTotalNs = ttftTotalNs,
-    ttftCount = ttftCount
+    ttftNs = ttftNs,
+    hasTtft = hasTtft
 )
 
 @Dao
-interface SessionTokensDao {
-    @Query("SELECT * FROM session_tokens WHERE sessionId = :sid")
-    suspend fun get(sid: Long): SessionTokensEntity?
+interface TokensDao {
+    @Query("SELECT * FROM tokens WHERE sessionId = :sid")
+    suspend fun allInSession(sid: Long): List<TokensEntity>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun upsert(e: SessionTokensEntity)
+    suspend fun upsert(e: TokensEntity)
 
-    @Query("DELETE FROM session_tokens WHERE sessionId = :sid")
-    suspend fun delete(sid: Long)
+    @Query("DELETE FROM tokens WHERE messageId = :mid")
+    suspend fun deleteByMessageId(mid: Long)
 
-    @Query("SELECT MAX(sessionId) FROM session_tokens")
+    @Query("DELETE FROM tokens WHERE sessionId = :sid")
+    suspend fun deleteSession(sid: Long)
+
+    @Query("SELECT MAX(sessionId) FROM tokens")
     suspend fun maxSessionId(): Long?
 }
 
 @Database(
-    entities = [MessageEntity::class, SessionTokensEntity::class],
-    version = 3,
+    entities = [MessageEntity::class, TokensEntity::class],
+    version = 4,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
     abstract fun messageDao(): MessageDao
-    abstract fun sessionTokensDao(): SessionTokensDao
+    abstract fun tokensDao(): TokensDao
 
     companion object {
-        private val MIGRATION_2_3 = object : Migration(2, 3) {
-            override fun migrate(db: SupportSQLiteDatabase) {
-                db.execSQL(
-                    """
-                    CREATE TABLE IF NOT EXISTS `session_tokens` (
-                        `sessionId` INTEGER NOT NULL,
-                        `completionTokens` INTEGER NOT NULL,
-                        `promptTokens` INTEGER NOT NULL,
-                        `cachedTokens` INTEGER NOT NULL,
-                        `generationDurationNs` INTEGER NOT NULL,
-                        `ttftTotalNs` INTEGER NOT NULL,
-                        `ttftCount` INTEGER NOT NULL,
-                        PRIMARY KEY(`sessionId`)
-                    )
-                    """.trimIndent()
-                )
-            }
-        }
-
         @Volatile
         private var inst: AppDatabase? = null
         fun get(ctx: Context): AppDatabase = inst ?: synchronized(this) {
             inst ?: Room.databaseBuilder(ctx.applicationContext, AppDatabase::class.java, "chat.db")
-                .addMigrations(MIGRATION_2_3)
                 .fallbackToDestructiveMigration(true).build().also { inst = it }
         }
     }

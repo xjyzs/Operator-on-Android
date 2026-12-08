@@ -409,28 +409,11 @@ Today: ${LocalDate.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd (EEE)", 
         }
 
         val streamEndTimeNs = System.nanoTime()
-        val hasTtft = firstTokenTimeNs > 0L
-        val ttftNs = if (hasTtft) (firstTokenTimeNs - requestStartTimeNs).coerceAtLeast(0L) else 0L
-        val genDurationNs = if (hasTtft && turnCompletionTokens > 0L) {
-            (streamEndTimeNs - firstTokenTimeNs).coerceAtLeast(1L)
-        } else 0L
-        if (turnCompletionTokens > 0L || turnPromptTokens > 0L || turnCachedTokens > 0L || hasTtft) {
-            ChatRepository.recordSessionTokens(
-                targetSessionId = targetSessionId,
-                completionTokens = turnCompletionTokens,
-                promptTokens = turnPromptTokens,
-                cachedTokens = turnCachedTokens,
-                generationDurationNs = genDurationNs,
-                ttftNs = ttftNs,
-                hasTtft = hasTtft
-            )
-        }
-
         val calls = buildToolCalls(accs)
         val finalReasoning = reasoningContent.toString().takeIf { it.isNotEmpty() }
-        val id = assistantId
+        var finalMessageId = assistantId
         when {
-            id != null -> ChatRepository.update(id, persist = true) {
+            finalMessageId != null -> ChatRepository.update(finalMessageId, persist = true) {
                 it.copy(
                     reasoningContent = finalReasoning,
                     text = text.toString(),
@@ -439,8 +422,29 @@ Today: ${LocalDate.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd (EEE)", 
                 )
             }
 
-            calls.isNotEmpty() -> ChatRepository.append(
-                ChatMessage(role = Role.ASSISTANT, toolCalls = calls)
+            calls.isNotEmpty() -> {
+                finalMessageId = ChatRepository.append(
+                    ChatMessage(role = Role.ASSISTANT, toolCalls = calls)
+                ).id
+            }
+        }
+
+        val hasTtft = firstTokenTimeNs > 0L
+        val ttftNs = if (hasTtft) (firstTokenTimeNs - requestStartTimeNs).coerceAtLeast(0L) else 0L
+        val genDurationNs = if (hasTtft && turnCompletionTokens > 0L) {
+            (streamEndTimeNs - firstTokenTimeNs).coerceAtLeast(1L)
+        } else 0L
+        if (finalMessageId != null && (turnCompletionTokens > 0L || turnPromptTokens > 0L || turnCachedTokens > 0L || hasTtft)) {
+            ChatRepository.recordMessageTokens(
+                targetSessionId = targetSessionId,
+                messageId = finalMessageId,
+                completionTokens = turnCompletionTokens,
+                promptTokens = turnPromptTokens,
+                cachedTokens = turnCachedTokens,
+                contextTokens = turnPromptTokens + turnCompletionTokens,
+                generationDurationNs = genDurationNs,
+                ttftNs = ttftNs,
+                hasTtft = hasTtft
             )
         }
         return StreamResult(calls)
