@@ -231,10 +231,10 @@ suspend fun init(context: Context) {
         PACKAGES_APP.putAll(newPackagesApp)
 
         val browserPkg = getDefaultBrowserPackage(appContext) ?: "com.android.browser"
-        updatePriorityMapping(browserPkg, appContext.getString(R.string.system_browser))
-        updatePriorityMapping(browserPkg, appContext.getString(R.string.browser))
         updatePriorityMapping(browserPkg, "Browser")
         updatePriorityMapping(browserPkg, "System Browser")
+        updatePriorityMapping(browserPkg, appContext.getString(R.string.system_browser))
+        updatePriorityMapping(browserPkg, appContext.getString(R.string.browser))
         initializedLocaleTag = currentLocaleTag(appContext)
         appsInitialized = true
     }

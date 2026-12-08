@@ -135,6 +135,15 @@
     <string name="error">错误</string>
     <string name="take_over">请接管</string>
     <string name="completed">已完成</string>
+    <string name="notification_tap_node">点击 %s</string>
+    <string name="notification_tap">点击</string>
+    <string name="notification_type">输入 %s</string>
+    <string name="notification_key">按下 %s</string>
+    <string name="notification_launch">启动 %s</string>
+    <string name="notification_force_stop">停止 %s</string>
+    <string name="notification_open_url">打开 %s</string>
+    <string name="notification_set_clipboard">复制 %s</string>
+    <string name="notification_wait">等待 %s</string>
     <string name="agent_status_channel">Agent 执行状态</string>
     <string name="task_completion_channel">任务完成提醒</string>
     <string name="task_completed_title">任务已完成!</string>

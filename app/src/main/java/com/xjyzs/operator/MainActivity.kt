@@ -504,6 +504,9 @@ fun MainUI() {
                         sessionTitlesPref.edit { remove("title_$editingSessionId") }
                         titleRefreshTick++
                         if (editingSessionId == currentSessionId) {
+                            if (AgentController.runningState.value == RunningState.TAKE_OVER) {
+                                AgentController.stopAndWait()
+                            }
                             editingMessage = null
                         }
                         ChatRepository.deleteSession(editingSessionId)
@@ -608,9 +611,12 @@ fun MainUI() {
                                             scope.launch {
                                                 leftDrawerState.close()
                                                 if (sid != currentSessionId) {
-                                                    if (AgentController.runningState.value != RunningState.STOP) {
+                                                    if (AgentController.runningState.value == RunningState.RUNNING || AgentController.runningState.value == RunningState.CONNECTING) {
                                                         notifyAiAnswering()
                                                     } else {
+                                                        if (AgentController.runningState.value == RunningState.TAKE_OVER) {
+                                                            AgentController.stopAndWait()
+                                                        }
                                                         editingMessage = null
                                                         autoScrollState.shouldAutoScroll = true
                                                         ChatRepository.switchSession(sid)
@@ -619,11 +625,14 @@ fun MainUI() {
                                             }
                                         },
                                         onNewSession = {
-                                            if (AgentController.runningState.value != RunningState.STOP) {
+                                            if (AgentController.runningState.value == RunningState.RUNNING || AgentController.runningState.value == RunningState.CONNECTING) {
                                                 notifyAiAnswering()
                                             } else {
                                                 scope.launch {
                                                     leftDrawerState.close()
+                                                    if (AgentController.runningState.value == RunningState.TAKE_OVER) {
+                                                        AgentController.stopAndWait()
+                                                    }
                                                     editingMessage = null
                                                     ChatRepository.newSession()
                                                     refreshSessions()

@@ -418,28 +418,66 @@ suspend fun enter(displayId: Int? = null) {
     }
 }
 
-private suspend fun resolveAppPackage(fn: String, app: String): String {
+internal data class ResolvedApp(
+    val packageName: String,
+    val appName: String,
+    val isPackageName: Boolean
+)
+
+internal fun resolveAppInfo(fn: String, app: String): ResolvedApp {
+    val trimmed = app.trim()
+    if (pkgExist(trimmed)) {
+        return ResolvedApp(
+            packageName = trimmed,
+            appName = getAppName(trimmed),
+            isPackageName = true
+        )
+    }
+    val packageName = getPackageName(trimmed) ?: uiError(fn, "'$app' does not exist")
+    return ResolvedApp(
+        packageName = packageName,
+        appName = getAppName(packageName),
+        isPackageName = false
+    )
+}
+
+internal suspend fun resolveApp(fn: String, app: String): ResolvedApp {
     ensureAppsInit(SharedState.appContext)
-    return getPackageName(app)
-        ?: if (pkgExist(app)) app else uiError(fn, "'$app' does not exist")
+    return resolveAppInfo(fn, app)
 }
 
-suspend fun launch(app: String, displayId: Int? = null) {
+internal fun applyLaunchPriorityMapping(resolved: ResolvedApp, rawApp: String) {
+    if (!resolved.isPackageName) {
+        updatePriorityMapping(resolved.packageName, rawApp)
+    }
+}
+
+suspend fun launch(
+    app: String,
+    displayId: Int? = null,
+    onResolved: ((appName: String) -> Unit)? = null
+) {
     lastMarker = null
-    val packageName = resolveAppPackage("launch", app)
-    if (displayId != null) InputControlUtils.moveAppToDisplay(packageName, displayId)
+    val resolved = resolveApp("launch", app)
+    val displayAppName = if (!resolved.isPackageName) app else resolved.appName
+    onResolved?.invoke(displayAppName)
+    if (displayId != null) InputControlUtils.moveAppToDisplay(resolved.packageName, displayId)
     else ShellExecutor.getInstance()
-        .execute("am start --display 0 -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -f 0x10200000 -n $(cmd package resolve-activity --brief $packageName | tail -n 1)")
+        .execute("am start --display 0 -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -f 0x10200000 -n $(cmd package resolve-activity --brief ${resolved.packageName} | tail -n 1)")
     delay(400.milliseconds) // 等待应用启动
-    updatePriorityMapping(packageName, app)
+    applyLaunchPriorityMapping(resolved, app)
 }
 
-suspend fun forceStop(app: String) {
+suspend fun forceStop(
+    app: String,
+    onResolved: ((appName: String) -> Unit)? = null
+) {
     lastMarker = null
-    val packageName = resolveAppPackage("forceStop", app)
-    val res = ShellExecutor.getInstance().execute("am force-stop '$packageName'")
+    val resolved = resolveApp("forceStop", app)
+    onResolved?.invoke(resolved.appName)
+    val res = ShellExecutor.getInstance().execute("am force-stop '${resolved.packageName}'")
     if (res.exitCode != 0 || res.stderr.contains("Error:", ignoreCase = true)) {
-        uiError("forceStop", "Failed to force stop '$app' ($packageName)")
+        uiError("forceStop", "Failed to force stop '$app' (${resolved.packageName})")
     }
     delay(200.milliseconds)
 }

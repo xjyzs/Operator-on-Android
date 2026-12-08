@@ -18,7 +18,9 @@ object NotificationUtils {
     @Volatile
     private var showTime: Boolean = false
 
+    @Volatile
     private var shortCriticalText = ""
+    @Volatile
     private var title = ""
 
     fun resetTimer() {
@@ -48,6 +50,7 @@ object NotificationUtils {
         )
     }
 
+    @Synchronized
     fun build(context: Context, shortCriticalText: String?, title: String?): Notification {
         if (shortCriticalText != null) this.shortCriticalText = shortCriticalText
         if (title != null) this.title = title

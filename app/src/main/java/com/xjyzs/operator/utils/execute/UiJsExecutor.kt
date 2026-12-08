@@ -8,7 +8,9 @@ import com.dokar.quickjs.QuickJsInterruptedException
 import com.dokar.quickjs.binding.define
 import com.dokar.quickjs.binding.function
 import com.xjyzs.operator.FloatingWindowService
+import com.xjyzs.operator.R
 import com.xjyzs.operator.utils.AgentController
+import com.xjyzs.operator.utils.NotificationUtils
 import com.xjyzs.operator.utils.captureScreenObservation
 import com.xjyzs.operator.utils.data.InlineImageItem
 import kotlinx.coroutines.CancellationException
@@ -69,6 +71,8 @@ interface UiActionDriver {
 
     fun findNodeId(query: String, exact: Boolean = false): Int?
     fun findNodeIds(query: String, exact: Boolean = false): List<Int>
+    fun onTap(nodeText: String) {}
+    fun onTap() {}
     suspend fun tap(x: Float, y: Float)
     suspend fun longPress(x: Float, y: Float, holdSec: Float)
     suspend fun swipe(x1: Float, y1: Float, x2: Float, y2: Float, overrideDurationMs: Long? = null)
@@ -82,6 +86,7 @@ interface UiActionDriver {
 
     suspend fun type(text: String, clear: Boolean = true)
     suspend fun key(keyCodes: IntArray)
+    suspend fun key(keyCodes: IntArray, rawKeys: String) = key(keyCodes)
     suspend fun launch(app: String)
     suspend fun forceStop(app: String)
     suspend fun openUrl(url: String)
@@ -98,6 +103,18 @@ class DeviceUiActionDriver(
 ) : UiActionDriver {
     override suspend fun waitForPageStable() {
         CPUFreq.waitForPageStable(packageName = getCurrentPkgOrNull(displayId).orEmpty())
+    }
+
+    override fun onTap(nodeText: String) {
+        NotificationUtils.update(
+            ctx, title = ctx.getString(R.string.notification_tap_node, nodeText)
+        )
+    }
+
+    override fun onTap() {
+        NotificationUtils.update(
+            ctx, title = ctx.getString(R.string.notification_tap)
+        )
     }
 
     override suspend fun resolveNodeTarget(id: Int, refresh: Boolean): ResolvedNode {
@@ -134,8 +151,9 @@ class DeviceUiActionDriver(
     override suspend fun longPress(x: Float, y: Float, holdSec: Float) =
         longPress(ctx, x, y, holdSec, displayId)
 
-    override suspend fun swipe(x1: Float, y1: Float, x2: Float, y2: Float, overrideDurationMs: Long?) =
-        swipe(ctx, x1, y1, x2, y2, displayId, overrideDurationMs)
+    override suspend fun swipe(
+        x1: Float, y1: Float, x2: Float, y2: Float, overrideDurationMs: Long?
+    ) = swipe(ctx, x1, y1, x2, y2, displayId, overrideDurationMs)
 
     override suspend fun swipeUntil(
         x1: Float, y1: Float, x2: Float, y2: Float, keyword: String, maxSwipes: Int
@@ -146,22 +164,48 @@ class DeviceUiActionDriver(
     ): Boolean = swipeToEdge(ctx, x1, y1, x2, y2, maxSwipes, displayId)
 
     override suspend fun type(text: String, clear: Boolean) {
+        NotificationUtils.update(ctx, title = ctx.getString(R.string.notification_type, text))
         type(text, displayId, clear)
     }
 
     override suspend fun key(keyCodes: IntArray) {
+        key(keyCodes, keyCodes.joinToString("+"))
+    }
+
+    override suspend fun key(keyCodes: IntArray, rawKeys: String) {
         if (usesVirtualDisplay) validateVirtualDisplayKeys(keyCodes)
+        NotificationUtils.update(ctx, title = ctx.getString(R.string.notification_key, rawKeys))
         sendKeyCodes(ctx, keyCodes, displayId)
     }
 
-    override suspend fun launch(app: String) = launch(app, displayId)
-    override suspend fun forceStop(app: String): Unit =
-        com.xjyzs.operator.utils.execute.forceStop(app)
-    override suspend fun openUrl(url: String) = openUrl(url, displayId)
+    override suspend fun launch(app: String) = launch(app, displayId) { appName ->
+        NotificationUtils.update(ctx, title = ctx.getString(R.string.notification_launch, appName))
+    }
+
+    override suspend fun forceStop(app: String): Unit = forceStop(app) { appName ->
+        NotificationUtils.update(
+            ctx, title = ctx.getString(R.string.notification_force_stop, appName)
+        )
+    }
+
+    override suspend fun openUrl(url: String) {
+        NotificationUtils.update(ctx, title = ctx.getString(R.string.notification_open_url, url))
+        openUrl(url, displayId)
+    }
+
     override suspend fun getClipboard(): String = getClipboard(ctx)
-    override suspend fun setClipboard(text: String) = setClipboard(ctx, text)
-    override suspend fun wait(seconds: Float, untilText: String?): Boolean =
-        wait(seconds, untilText, displayId)
+    override suspend fun setClipboard(text: String) {
+        NotificationUtils.update(
+            ctx, title = ctx.getString(R.string.notification_set_clipboard, text)
+        )
+        setClipboard(ctx, text)
+    }
+
+    override suspend fun wait(seconds: Float, untilText: String?): Boolean {
+        val waitLabel = untilText ?: "${formatWaitSeconds(seconds)}s"
+        NotificationUtils.update(ctx, title = ctx.getString(R.string.notification_wait, waitLabel))
+        return wait(seconds, untilText, displayId)
+    }
 
     override suspend fun observe(spec: ObservationSpec): ObservationResult {
         val captured = captureScreenObservation(
@@ -245,6 +289,7 @@ class UiActionSession(
                     "Node #$id text mismatch: expected \"${opts.expect}\", got \"${target.text}\""
                 )
             }
+            driver.onTap(target.text)
             executeTap(target.nx.toFloat(), target.ny.toFloat(), target.label, opts)
         }
     }
@@ -252,6 +297,7 @@ class UiActionSession(
     suspend fun tap(args: Array<Any?>) {
         val (x, y) = args.requireVec2("tap", 0, "pos")
         val opts = parseTapOpts("tap", args.getOrNull(1))
+        driver.onTap()
         runAction("tap") { executeTap(x, y, "", opts) }
     }
 
@@ -293,7 +339,9 @@ class UiActionSession(
         val (x2, y2) = args.requireVec2("swipeUntil", 1, "to")
         val keyword = args.requireNonBlankString("swipeUntil", 2, "text")
         val maxSwipes = args.getOrNull(3)?.asIntStrict("swipeUntil", "maxSwipes") ?: 10
-        if (maxSwipes < 1) uiError("swipeUntil", "'maxSwipes' must be >= 1", errorType = "RangeError")
+        if (maxSwipes < 1) uiError(
+            "swipeUntil", "'maxSwipes' must be >= 1", errorType = "RangeError"
+        )
         return runAction("swipeUntil") {
             val found = driver.swipeUntil(x1, y1, x2, y2, keyword, maxSwipes)
             executedActions += "swipeUntil(\"${keyword.preview()}\") -> $found"
@@ -305,7 +353,9 @@ class UiActionSession(
         val (x1, y1) = args.requireVec2("swipeToEdge", 0, "from")
         val (x2, y2) = args.requireVec2("swipeToEdge", 1, "to")
         val maxSwipes = args.getOrNull(2)?.asIntStrict("swipeToEdge", "maxSwipes") ?: 20
-        if (maxSwipes < 1) uiError("swipeToEdge", "'maxSwipes' must be >= 1", errorType = "RangeError")
+        if (maxSwipes < 1) uiError(
+            "swipeToEdge", "'maxSwipes' must be >= 1", errorType = "RangeError"
+        )
         return runAction("swipeToEdge") {
             val reached = driver.swipeToEdge(x1, y1, x2, y2, maxSwipes)
             executedActions += "swipeToEdge([${x1.toInt()},${y1.toInt()}] -> [${x2.toInt()},${y2.toInt()}]) -> $reached"
@@ -324,9 +374,10 @@ class UiActionSession(
 
     suspend fun key(args: Array<Any?>) {
         val keyCodes = parseKeyCodes(args)
+        val rawKeys = formatRawKeys(args)
         runAction("key") {
-            driver.key(keyCodes)
-            executedActions += "key(${args.joinToString("+")})"
+            driver.key(keyCodes, rawKeys)
+            executedActions += "key($rawKeys)"
         }
     }
 
@@ -433,10 +484,7 @@ private class RuntimeHolder(val quickJs: QuickJs) {
 }
 
 internal fun uiError(
-    fn: String,
-    reason: String,
-    hint: String? = null,
-    errorType: String = "Error"
+    fn: String, reason: String, hint: String? = null, errorType: String = "Error"
 ): Nothing {
     val msg = if (hint != null) "$reason. $hint" else reason
     throw IllegalArgumentException("$errorType: $fn(): $msg")
@@ -663,8 +711,7 @@ object UiJsExecutor {
                     realLine > userLineCount && userLineCount >= 1 -> "line $userLineCount"
                     else -> null
                 }
-            }
-            ?: extractUserLocation(lines.first())
+            } ?: extractUserLocation(lines.first())
 
         return if (userLocation != null) "$headline (at $userLocation)" else headline
     }
@@ -1204,7 +1251,7 @@ internal fun formatObservationToolNote(uiText: String, hasImage: Boolean): Strin
     }
 }
 
-internal fun parseKeyCodes(args: Array<Any?>): IntArray {
+internal fun extractRawKeyTokens(args: Array<Any?>): List<Any?> {
     if (args.isEmpty()) {
         throw IllegalArgumentException("TypeError: key(): missing required argument 'keys'")
     }
@@ -1220,6 +1267,27 @@ internal fun parseKeyCodes(args: Array<Any?>): IntArray {
     if (tokens.isEmpty()) {
         throw IllegalArgumentException("RangeError: key(): 'keys' must not be empty")
     }
+    return tokens
+}
+
+internal fun formatRawKeys(args: Array<Any?>): String =
+    extractRawKeyTokens(args).joinToString("+") { item ->
+        when (item) {
+            is String -> item.trim()
+            is Number -> item.asIntStrict("key", "keycode").toString()
+            else -> item.toString()
+        }
+    }
+
+internal fun formatWaitSeconds(seconds: Float): String =
+    if (seconds % 1f == 0f && seconds in 0f..1e9f) {
+        seconds.toLong().toString()
+    } else {
+        seconds.toString()
+    }
+
+internal fun parseKeyCodes(args: Array<Any?>): IntArray {
+    val tokens = extractRawKeyTokens(args)
 
     val result = ArrayList<Int>(tokens.size)
     for (item in tokens) {
@@ -1274,8 +1342,8 @@ private val ALT_META_KEYCODES = setOf(
 internal fun validateVirtualDisplayKeys(keyCodes: IntArray) {
     val blockedSingle = keyCodes.firstOrNull { it in BLOCKED_KEYCODES_VIRTUAL_SCREEN }
     if (blockedSingle != null) {
-        val keyLabel = runCatching { KeyEvent.keyCodeToString(blockedSingle) }
-            .getOrDefault("KEYCODE_$blockedSingle")
+        val keyLabel =
+            runCatching { KeyEvent.keyCodeToString(blockedSingle) }.getOrDefault("KEYCODE_$blockedSingle")
         throw IllegalArgumentException(
             "Error: key(): $keyLabel ($blockedSingle) is blocked in virtual screen"
         )

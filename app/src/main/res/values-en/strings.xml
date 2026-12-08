@@ -136,6 +136,15 @@
     <string name="error">Error</string>
     <string name="take_over">Take Over</string>
     <string name="completed">Completed</string>
+    <string name="notification_tap_node">Tap %s</string>
+    <string name="notification_tap">Tap</string>
+    <string name="notification_type">Type %s</string>
+    <string name="notification_key">Press %s</string>
+    <string name="notification_launch">Launch %s</string>
+    <string name="notification_force_stop">Stop %s</string>
+    <string name="notification_open_url">Open %s</string>
+    <string name="notification_set_clipboard">Copy %s</string>
+    <string name="notification_wait">Wait %s</string>
     <string name="agent_status_channel">Agent Execution Status</string>
     <string name="task_completion_channel">Task Completion Reminder</string>
     <string name="task_completed_title">Task Completed!</string>
