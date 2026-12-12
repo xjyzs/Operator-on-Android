@@ -16,7 +16,13 @@ object RemoteMain {
     fun main(args: Array<String>) {
         try {
             bypassHiddenApi()
-            val service = InputControlService()
+            Looper.prepare()
+            val systemContext = runCatching {
+                val atClass = Class.forName("android.app.ActivityThread")
+                val at = atClass.getMethod("systemMain").invoke(null)
+                atClass.getMethod("getSystemContext").invoke(at) as android.content.Context
+            }.getOrNull()
+            val service = InputControlService(systemContext)
             mService = service
             val bundle = Bundle()
             bundle.putBinder("extra_binder", service)
@@ -87,7 +93,6 @@ object RemoteMain {
             } catch (_: Exception) {
                 exitProcess(0)
             }
-            Looper.prepare()
             Looper.loop()
         } catch (e: Exception) {
             e.printStackTrace()

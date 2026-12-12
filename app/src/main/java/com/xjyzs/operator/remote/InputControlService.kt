@@ -30,7 +30,9 @@ import com.xjyzs.operator.remote.utils.UidTrafficMonitor
 import java.io.ByteArrayOutputStream
 import kotlin.system.exitProcess
 
-class InputControlService : IInputControl.Stub() {
+class InputControlService(
+    private val systemContext: android.content.Context?
+) : IInputControl.Stub() {
     companion object {
         private const val INJECT_MODE_WAIT_FOR_RESULT = 2
     }
@@ -217,9 +219,18 @@ class InputControlService : IInputControl.Stub() {
             val args = fillClipboardArgs(method.parameterTypes, pkg, getCurrentUserId())
             val clip = method.invoke(iClipboard, *args) as? android.content.ClipData ?: return ""
             if (clip.itemCount <= 0) return ""
-            clip.getItemAt(0).coerceToText(systemContext)?.toString() ?: ""
+            coerceClipItemText(clip.getItemAt(0))
         } catch (_: Exception) {
             null
+        }
+    }
+
+    private fun coerceClipItemText(item: android.content.ClipData.Item): String {
+        val ctx = systemContext
+        return if (ctx != null) {
+            item.coerceToText(ctx)?.toString() ?: ""
+        } else {
+            item.text?.toString() ?: ""
         }
     }
 
@@ -313,11 +324,6 @@ class InputControlService : IInputControl.Stub() {
         } catch (_: Exception) {
             null
         }
-    }
-    private val systemContext: android.content.Context by lazy {
-        val activityThreadClass = Class.forName("android.app.ActivityThread")
-        val thread = activityThreadClass.getMethod("systemMain").invoke(null)
-        activityThreadClass.getMethod("getSystemContext").invoke(thread) as android.content.Context
     }
 
     private fun pokePowerManager(displayId: Int) {
