@@ -399,7 +399,7 @@ fun ToolCallItem(call: ToolCall, result: String?, isMainScreen: Boolean = false)
         val message = (args?.get("message")
             ?: args?.get("reason"))?.takeIf { !it.isJsonNull && it.isJsonPrimitive }?.asString
         if (message != null) {
-            Text(message, color = MaterialTheme.colorScheme.outline)
+            Text(message, color = MaterialTheme.colorScheme.secondary)
             return
         }
     }

@@ -18,7 +18,7 @@ android {
         minSdk = 27
         targetSdk = 37
         versionCode = 12
-        versionName = "3.0 Alpha 10"
+        versionName = "3.0 Alpha 11"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         androidResources.localeFilters += listOf("zh", "en")
@@ -183,5 +183,5 @@ dependencies {
     implementation(libs.miuix.navigation)
     implementation(libs.androidx.navigationevent)
     implementation(libs.androidx.lifecycle.viewmodel.navigation3)
-    implementation("io.github.dokar3:quickjs-kt:1.1.2")
+    implementation("io.github.dokar3:quickjs-kt:1.1.3")
 }
