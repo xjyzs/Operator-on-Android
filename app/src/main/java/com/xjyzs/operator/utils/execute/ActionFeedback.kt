@@ -189,6 +189,26 @@ object ActionFeedback {
         }
     }
 
+    internal fun swipeMoveRatio(
+        beforeDataUrl: String?, afterDataUrl: String?, swipe: ImageMarker.Swipe
+    ): Float? {
+        val before = decodeThumbnail(beforeDataUrl) ?: return null
+        val after = decodeThumbnail(afterDataUrl) ?: return null
+        if (before.w != after.w || before.h != after.h) return null
+        val dx = swipe.x2 - swipe.x1
+        val dy = swipe.y2 - swipe.y1
+        val vertical = abs(dy) >= abs(dx)
+        val axisLen = if (vertical) before.h else before.w
+        val dist = if (vertical) abs(dy) else abs(dx)
+        val expectedPx = (dist * axisLen / 999f).roundToInt()
+        val expectedPct = dist / 9.99f
+        if (expectedPct < 1f || expectedPx <= 0) return null
+        val expectedSign = if (vertical) (if (dy < 0) -1 else 1) else (if (dx < 0) -1 else 1)
+        val shift = abs(estimateShift(before, after, vertical, expectedPx, expectedSign))
+        val movedPct = shift * 100f / axisLen
+        return movedPct / expectedPct
+    }
+
     private fun near(a: ImageMarker.Tap, b: ImageMarker.Tap) =
         abs(a.x - b.x) <= TAP_REPEAT && abs(a.y - b.y) <= TAP_REPEAT
 

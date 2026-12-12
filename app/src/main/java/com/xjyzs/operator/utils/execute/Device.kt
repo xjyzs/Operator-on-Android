@@ -38,6 +38,7 @@ private const val MIN_POLL_INTERVAL_MS = 250L
 private const val MAX_POLL_INTERVAL_MS = 1200L
 private const val UNREADABLE_RETRY_COUNT = 3
 private const val UNREADABLE_RETRY_DELAY_MS = 200L
+private const val SWIPE_TO_EDGE_STOP_RATIO = 0.2f
 
 // 采用 0-999 坐标
 var lastMarker: ImageMarker? = null
@@ -347,32 +348,23 @@ suspend fun swipeUntil(
 
 internal suspend fun swipeToEdgeInternal(
     maxSwipes: Int = 20,
-    captureScreenText: suspend () -> String,
+    swipe: ImageMarker.Swipe,
+    captureScreenshot: suspend () -> String,
     performSwipeAction: suspend () -> Unit
 ): Boolean {
     var swipesDone = 0
-    var lastLayout = ""
-    var stuckCount = 0
+    var prevShot = captureScreenshot()
 
     while (swipesDone < maxSwipes) {
         currentCoroutineContext().ensureActive()
-        val onScreenText = captureScreenText()
-        if (onScreenText == lastLayout) {
-            stuckCount++
-            if (stuckCount >= 3) {
-                return true
-            }
-        } else {
-            stuckCount = 0
-        }
-        lastLayout = onScreenText
-
         performSwipeAction()
+        val shot = captureScreenshot()
+        val ratio = ActionFeedback.swipeMoveRatio(prevShot, shot, swipe)
+        prevShot = shot
+        if (ratio != null && ratio < SWIPE_TO_EDGE_STOP_RATIO) return true
         swipesDone++
     }
-
-    val finalText = captureScreenText()
-    return finalText == lastLayout && stuckCount + 1 >= 3
+    return false
 }
 
 suspend fun swipeToEdge(
@@ -380,21 +372,18 @@ suspend fun swipeToEdge(
 ): Boolean {
     val pos1 = repairXY(x1, y1, "swipeToEdge")
     val pos2 = repairXY(x2, y2, "swipeToEdge")
-    var currentAppPackageName = getCurrentPkg(displayId)
+    val currentAppPackageName = getCurrentPkg(displayId)
+    val swipe = ImageMarker.Swipe(pos1.x, pos1.y, pos2.x, pos2.y)
 
     return try {
-        swipeToEdgeInternal(maxSwipes = maxSwipes, captureScreenText = {
-            val (text, resolvedPkg) = captureReadableScreenText(
-                fn = "swipeToEdge",
-                displayId = displayId,
-                initialPackageName = currentAppPackageName
-            )
-            currentAppPackageName = resolvedPkg
-            text
-        }, performSwipeAction = {
-            performSwipe(pos1, pos2, displayId, durationMs = null)
-            CPUFreq.waitForPageStable(packageName = currentAppPackageName, stableCount = 2)
-        })
+        swipeToEdgeInternal(
+            maxSwipes = maxSwipes,
+            swipe = swipe,
+            captureScreenshot = { screenshot(displayId) },
+            performSwipeAction = {
+                performSwipe(pos1, pos2, displayId, durationMs = null)
+                CPUFreq.waitForPageStable(packageName = currentAppPackageName, stableCount = 2)
+            })
     } finally {
         lastMarker = null
     }
