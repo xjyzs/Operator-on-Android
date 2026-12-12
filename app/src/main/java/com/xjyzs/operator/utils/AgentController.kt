@@ -158,11 +158,25 @@ Today: ${LocalDate.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd (EEE)", 
         text: String,
         uiMode: UIMode = UIMode.FULL,
         returnScreenshot: Boolean = true,
-        ruler: Boolean = false
+        ruler: Boolean = false,
+        waitForStable: Boolean = true
     ) {
-        ChatRepository.append(
-            buildUserMessage(text, sessionUsesVirtualDisplay, uiMode, returnScreenshot, ruler)
+        val userText = if (text.isNotEmpty()) "<user_task>\n$text\n</user_task>\n" else ""
+        val id = ChatRepository.append(ChatMessage(role = Role.USER, text = userText)).id
+        val captured = captureScreenObservation(
+            usesVirtualDisplay = sessionUsesVirtualDisplay,
+            uiMode = uiMode,
+            returnScreenshot = returnScreenshot,
+            ruler = ruler,
+            waitForStable = waitForStable
         )
+        ChatRepository.update(id, persist = true) {
+            it.copy(
+                text = userText + captured.uiText,
+                inlineImages = listOfNotNull(captured.image),
+                accessibilityReadable = captured.accessibilityReadable
+            )
+        }
     }
 
     private suspend fun runAgent(text: String, branchParentId: Long? = null) {
@@ -191,7 +205,7 @@ Today: ${LocalDate.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd (EEE)", 
             ActionFeedback.reset()
             uiTreeTracker.reset()
             FloatingWindowService.clearToasts()
-            appendUserMessage(text, UIMode.FULL, returnScreenshot = true)
+            appendUserMessage(text, UIMode.FULL, returnScreenshot = true, waitForStable = false)
             preparedBranchWithoutAppend = false
 
             val targetSessionId = ChatRepository.currentSessionIdState.value
@@ -631,7 +645,6 @@ Today: ${LocalDate.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd (EEE)", 
 }
 
 // JsonObject
-
 private fun JsonObject.optString(key: String): String? =
     get(key)?.takeIf { it.isJsonPrimitive }?.asString
 
@@ -675,14 +688,19 @@ internal suspend fun captureScreenObservation(
     usesVirtualDisplay: Boolean = SharedState._usesVirtualDisplay.value,
     uiMode: UIMode = UIMode.AUTO,
     returnScreenshot: Boolean = true,
-    ruler: Boolean = false
+    ruler: Boolean = false,
+    waitForStable: Boolean = true
 ): ScreenCaptureResult {
     val marker = lastMarker
     lastMarker = null
     val virtualDisplayId = resolveVirtualDisplayId(usesVirtualDisplay)
     val initialPkg = getCurrentPkgOrNull(virtualDisplayId)
-    CPUFreq.waitForPageStable(packageName = initialPkg.orEmpty())
-    val currentAppPackageName = getCurrentPkgOrNull(virtualDisplayId)
+    val currentAppPackageName = if (waitForStable) {
+        CPUFreq.waitForPageStable(packageName = initialPkg.orEmpty())
+        getCurrentPkgOrNull(virtualDisplayId)
+    } else {
+        initialPkg
+    }
     ensureAppsInit(SharedState.appContext)
     val currentHomePackage = getDefaultLauncherPackage(context = SharedState.appContext)
 
@@ -724,25 +742,3 @@ internal suspend fun captureScreenObservation(
     )
 }
 
-suspend fun buildUserMessage(
-    text: String,
-    usesVirtualDisplay: Boolean = SharedState._usesVirtualDisplay.value,
-    uiMode: UIMode = UIMode.FULL,
-    returnScreenshot: Boolean = true,
-    ruler: Boolean = false
-): ChatMessage {
-    val captured = captureScreenObservation(
-        usesVirtualDisplay = usesVirtualDisplay,
-        uiMode = uiMode,
-        returnScreenshot = returnScreenshot,
-        ruler = ruler
-    )
-    val userText =
-        (if (text.isNotEmpty()) "<user_task>\n$text\n</user_task>\n" else "") + captured.uiText
-    return ChatMessage(
-        role = Role.USER,
-        text = userText,
-        inlineImages = listOfNotNull(captured.image),
-        accessibilityReadable = captured.accessibilityReadable
-    )
-}
