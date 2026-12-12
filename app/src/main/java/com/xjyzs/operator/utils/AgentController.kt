@@ -697,16 +697,23 @@ internal fun resolveVirtualDisplayId(usesVirtualDisplay: Boolean): Int? = if (us
 } else null
 
 internal fun formatScreenLayout(
-    warning: String = "", appName: String, layout: String, toasts: List<String> = emptyList()
+    warning: String = "",
+    appName: String,
+    layout: String,
+    toasts: List<String> = emptyList(),
+    opts: String? = null
 ): String = buildString {
-    append("<ui>\n")
+    if (opts != null) append("<ui opts=\"").append(opts).append("\">\n") else append("<ui>\n")
     append(warning)
     append("App:").append(appName).append('\n')
     for (toast in toasts) {
         append("[Toast]").append(toast).append('\n')
     }
-    append(layout)
-    append("\n</ui>")
+    if (layout.isNotEmpty()) {
+        append(layout)
+        append('\n')
+    }
+    append("</ui>")
 }
 
 internal data class ScreenCaptureResult(
@@ -739,7 +746,7 @@ internal suspend fun captureScreenObservation(
         }
         ActionFeedback.analyze(null, null)
         val toasts = FloatingWindowService.consumeToasts()
-        val uiText = if (uiMode == UIMode.NONE) "" else formatScreenLayout(
+        val uiText = formatScreenLayout(
             appName = "no app started", layout = MESSAGE_USING_LAUNCH, toasts = toasts
         )
         return ScreenCaptureResult(uiText = uiText, image = null, accessibilityReadable = true)
@@ -753,16 +760,20 @@ internal suspend fun captureScreenObservation(
     } else null
     val base64 = if (returnScreenshot) screenshot(virtualDisplayId) else ""
 
-    val layoutText = if (captured != null) {
+    val formatted = if (captured != null) {
         AgentController.uiTreeTracker.format(captured, currentAppPackageName, uiMode)
-    } else ""
+    } else null
     val accessibilityReadable = captured?.accessibilityReadable ?: true
     val toasts = FloatingWindowService.consumeToasts()
     val curImage = base64.takeIf { it.isNotEmpty() }
     val warning = ActionFeedback.analyze(curImage, marker)
 
-    val uiText = if (uiMode == UIMode.NONE) "" else formatScreenLayout(
-        warning = warning, appName = currentApp, layout = layoutText, toasts = toasts
+    val uiText = formatScreenLayout(
+        warning = warning,
+        appName = currentApp,
+        layout = formatted?.text.orEmpty(),
+        toasts = toasts,
+        opts = formatted?.mode?.label ?: uiMode.label
     )
     val imageItem =
         curImage?.let { InlineImageItem(dataUrl = it, marker = marker, drawRuler = ruler) }

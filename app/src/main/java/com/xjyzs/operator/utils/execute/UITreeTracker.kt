@@ -4,8 +4,12 @@ import kotlin.math.abs
 import kotlin.math.hypot
 
 enum class UIMode {
-    AUTO, DIFF, FULL, NONE
+    AUTO, DIFF, FULL, NONE;
+
+    val label: String get() = name.lowercase()
 }
+
+data class FormattedLayout(val text: String, val mode: UIMode)
 
 data class UIElement(
     val type: String,
@@ -186,9 +190,9 @@ class UITreeTracker {
     }
 
     @Synchronized
-    fun format(captured: CapturedLayout, packageName: String, mode: UIMode): String {
-        if (mode == UIMode.NONE) return ""
-        if (captured.errorText != null) return captured.errorText
+    fun format(captured: CapturedLayout, packageName: String, mode: UIMode): FormattedLayout {
+        if (mode == UIMode.NONE) return FormattedLayout("", mode)
+        if (captured.errorText != null) return FormattedLayout(captured.errorText, mode)
 
         val curr = captured.elements
         val prevEmitted = emittedElements
@@ -204,7 +208,9 @@ class UITreeTracker {
         needsEmittedRematch = false
 
         if (!hadEmitted || mode == UIMode.FULL) {
-            return newTracked.joinToString("\n") { formatLine(it.id, it.el.rendered) }
+            return FormattedLayout(
+                newTracked.joinToString("\n") { formatLine(it.id, it.el.rendered) }, UIMode.FULL
+            )
         }
 
         val isSameEmittedPackage = prevEmittedPkg == null || prevEmittedPkg == packageName
@@ -236,7 +242,9 @@ class UITreeTracker {
             })
 
         if (useFull) {
-            return newTracked.joinToString("\n") { formatLine(it.id, it.el.rendered) }
+            return FormattedLayout(
+                newTracked.joinToString("\n") { formatLine(it.id, it.el.rendered) }, UIMode.FULL
+            )
         }
 
         val lines = ArrayList<String>(removedCount + modifiedCount + addedCount)
@@ -255,7 +263,9 @@ class UITreeTracker {
                 lines.add("~ ${formatLine(tracked.id, tracked.el.rendered)}")
             }
         }
-        return if (lines.isNotEmpty()) lines.joinToString("\n") else ""
+        return FormattedLayout(
+            if (lines.isNotEmpty()) lines.joinToString("\n") else "", UIMode.DIFF
+        )
     }
 
     private fun assignTrackedElements(

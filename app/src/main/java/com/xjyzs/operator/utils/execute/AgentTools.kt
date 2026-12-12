@@ -41,7 +41,7 @@ object AgentTools {
                     type Vec2 = [x: number, y: number]; // normalized 0~999
                     type KeyInput = "enter" | "back" | string | number; // key name, Android keycode, or combo like "ctrl+c"
                     type ObserveOpts = {
-                      /** auto(default): diff(+/-/~) on small change, full on big change. If you want to poll, pass `full`. Return nothing when passing `none` */
+                      /** auto(default): diff(+/-/~) on small change, full on big change. If you want to poll, pass `full`. Passing `none` returns no tree */
                       ui?: "auto" | "diff" | "full" | "none"; 
                       screenshot?: boolean;
                       ruler?: boolean; // draw grid on screenshot to help locating, default false
@@ -64,7 +64,7 @@ object AgentTools {
                       getClipboard(): Promise<string>;
                       setClipboard(text: string): Promise<void>;
                       wait(seconds: number, untilText?: string): Promise<boolean>; // wait until the keyword appear in <ui>
-                      observe(opts?: ObserveOpts): Promise<string>;
+                      observe(opts?: ObserveOpts): Promise<string>; // the screen as <ui opts="full|diff|none">...</ui>; none returns no tree
                     };
                     ```
                 """.trimIndent(), props = mapOf(
