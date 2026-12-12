@@ -54,9 +54,7 @@ object UidTrafficMonitor {
     }
 
     private data class DumpQueryResult(
-        val foundMapSection: Boolean,
-        val rxBytes: Long,
-        val txBytes: Long
+        val foundMapSection: Boolean, val rxBytes: Long, val txBytes: Long
     )
 
     private fun isAppUidStatsHeader(trimmed: String): Boolean {
@@ -67,9 +65,7 @@ object UidTrafficMonitor {
     }
 
     private fun queryUidFromService(
-        serviceName: String,
-        args: Array<String>,
-        targetUid: Int
+        serviceName: String, args: Array<String>, targetUid: Int
     ): DumpQueryResult {
         val binder = getServiceBinder(serviceName) ?: return DumpQueryResult(false, 0L, 0L)
 

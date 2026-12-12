@@ -1,4 +1,4 @@
-package com.xjyzs.filetransfer.ui.animation.predictiveback
+package com.xjyzs.operator.ui.animation.predictiveback
 
 import androidx.compose.animation.AnimatedContentTransitionScope
 import androidx.compose.animation.ContentTransform

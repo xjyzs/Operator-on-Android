@@ -22,18 +22,16 @@ object RemoteMain {
             bundle.putBinder("extra_binder", service)
             val amNativeClass = Class.forName("android.app.ActivityManagerNative")
             val getDefaultMethod = amNativeClass.getMethod("getDefault")
-            val activityManager = getDefaultMethod.invoke(null)
+            val activityManager = getDefaultMethod.invoke(null) ?: return
 
-            if (activityManager == null) {
-                return
-            }
             val authority = "com.xjyzs.operator.remote.binder"
             mToken = Binder()
             var holder: Any? = null
             val amClass = activityManager.javaClass
 
             val currentUserId = try {
-                Class.forName("android.app.ActivityManager").getMethod("getCurrentUser").invoke(null) as Int
+                Class.forName("android.app.ActivityManager").getMethod("getCurrentUser")
+                    .invoke(null) as Int
             } catch (e: Exception) {
                 0
             }
@@ -63,16 +61,14 @@ object RemoteMain {
             }
 
             val providerField = holder.javaClass.getField("provider")
-            val provider = providerField.get(holder)
+            val provider = providerField.get(holder) ?: return
 
-            if (provider == null) {
-                return
-            }
             callProvider(provider, "com.android.shell", authority, "send_binder", bundle)
 
             try {
                 val providerBinder =
-                    provider as? IBinder ?: provider.javaClass.getMethod("asBinder").invoke(provider) as IBinder
+                    provider as? IBinder ?: provider.javaClass.getMethod("asBinder")
+                        .invoke(provider) as IBinder
 
                 mProviderBinder = providerBinder
 
@@ -100,11 +96,7 @@ object RemoteMain {
     }
 
     private fun callProvider(
-        provider: Any,
-        callingPkg: String,
-        authority: String,
-        method: String,
-        extras: Bundle
+        provider: Any, callingPkg: String, authority: String, method: String, extras: Bundle
     ) {
         val callMethod = provider.javaClass.declaredMethods.find { it.name == "call" }
             ?: throw NoSuchMethodException("未找到 call 方法")
@@ -149,6 +141,7 @@ object RemoteMain {
                                 args[i] = method
                             }
                         }
+
                         2 -> {
                             if (paramCount == 6) {
                                 args[i] = authority
@@ -158,6 +151,7 @@ object RemoteMain {
                                 args[i] = null
                             }
                         }
+
                         3 -> {
                             if (paramCount == 6) {
                                 args[i] = method
@@ -165,6 +159,7 @@ object RemoteMain {
                                 args[i] = null
                             }
                         }
+
                         4 -> args[i] = null
                     }
                     stringCount++
@@ -181,16 +176,14 @@ object RemoteMain {
         try {
             val forName = Class::class.java.getDeclaredMethod("forName", String::class.java)
             val getDeclaredMethod = Class::class.java.getDeclaredMethod(
-                "getDeclaredMethod",
-                String::class.java,
-                arrayOf<Class<*>>()::class.java
+                "getDeclaredMethod", String::class.java, arrayOf<Class<*>>()::class.java
             )
             val vmRuntimeClass = forName.invoke(null, "dalvik.system.VMRuntime") as Class<*>
-            val getRuntime = getDeclaredMethod.invoke(vmRuntimeClass, "getRuntime", null) as java.lang.reflect.Method
+            val getRuntime = getDeclaredMethod.invoke(
+                vmRuntimeClass, "getRuntime", null
+            ) as java.lang.reflect.Method
             val setHiddenApiExemptions = getDeclaredMethod.invoke(
-                vmRuntimeClass,
-                "setHiddenApiExemptions",
-                arrayOf(arrayOf<String>()::class.java)
+                vmRuntimeClass, "setHiddenApiExemptions", arrayOf(arrayOf<String>()::class.java)
             ) as java.lang.reflect.Method
             val vmRuntime = getRuntime.invoke(null)
             setHiddenApiExemptions.invoke(vmRuntime, arrayOf("L"))

@@ -39,10 +39,7 @@ object BitmapEditor {
     }
 
     fun drawSwipeArrow(
-        canvas: Canvas,
-        x1: Float, y1: Float,
-        x2: Float, y2: Float,
-        pxPerDp: Float
+        canvas: Canvas, x1: Float, y1: Float, x2: Float, y2: Float, pxPerDp: Float
     ) {
         val baseRadius = (7.5f * pxPerDp).coerceIn(12f, 16f)
         val startRadius = baseRadius * 0.55f
@@ -81,10 +78,7 @@ object BitmapEditor {
     }
 
     private fun drawDualStrokePath(
-        canvas: Canvas,
-        path: Path,
-        outerStroke: Float,
-        innerStroke: Float
+        canvas: Canvas, path: Path, outerStroke: Float, innerStroke: Float
     ) {
         val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
@@ -220,10 +214,7 @@ object BitmapEditor {
             val rectTop = cy - textHeight / 2f - padY
             val rectBottom = cy + textHeight / 2f + padY
             val rect = RectF(
-                leftTextX - padX,
-                rectTop,
-                leftTextX + tw + padX,
-                rectBottom
+                leftTextX - padX, rectTop, leftTextX + tw + padX, rectBottom
             )
             val baseline = cy - (fm.ascent + fm.descent) / 2f
             canvas.drawRoundRect(rect, pillRadius, pillRadius, pillPaint)

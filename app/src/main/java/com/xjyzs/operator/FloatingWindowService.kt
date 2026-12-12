@@ -687,9 +687,7 @@ class FloatingWindowService : AccessibilityService() {
     override fun onInterrupt() {}
 
     fun captureRawLayout(
-        displayId: Int? = null,
-        cutLongTxt: Boolean = true,
-        expectedPackageName: String? = null
+        displayId: Int? = null, cutLongTxt: Boolean = true, expectedPackageName: String? = null
     ): CapturedLayout {
         val rootNode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             val targetId = displayId ?: 0

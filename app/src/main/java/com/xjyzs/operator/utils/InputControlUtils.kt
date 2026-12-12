@@ -37,6 +37,7 @@ object InputControlUtils {
         releaseVirtualDisplay()
         client?.destroy(); client = null
     }
+
     @Synchronized
     fun downSync(x: Int, y: Int, displayId: Int) {
         client?.downSync(x, y, displayId)
@@ -74,7 +75,8 @@ object InputControlUtils {
 
     fun getClipboardText(): String? = getClient()?.getClipboardText()
 
-    fun setClipboardText(text: String): Boolean = getClient()?.setClipboardText(text)?.isSuccess == true
+    fun setClipboardText(text: String): Boolean =
+        getClient()?.setClipboardText(text)?.isSuccess == true
 
     @Synchronized
     fun releaseVirtualDisplay(displayId: Int = this.displayId) {
@@ -130,8 +132,7 @@ object InputControlUtils {
     @Synchronized
     fun attachSurfaceToVirtualDisplay(surface: Surface) {
         if (displayId != -1) client?.setVirtualDisplaySurface(
-            displayId,
-            surface
+            displayId, surface
         )
     }
 
@@ -144,10 +145,7 @@ object InputControlUtils {
     }
 
     fun swipe(
-        startX: Int, startY: Int,
-        endX: Int, endY: Int,
-        displayId: Int,
-        durationMs: Long = 450L
+        startX: Int, startY: Int, endX: Int, endY: Int, displayId: Int, durationMs: Long = 450L
     ) {
         val random = Random.Default
         val midX = (startX + endX) / 2.0
@@ -170,8 +168,10 @@ object InputControlUtils {
             val bx = cubicBezier(t, startX.toDouble(), ctrl1X, ctrl2X, endX.toDouble())
             val by = cubicBezier(t, startY.toDouble(), ctrl1Y, ctrl2Y, endY.toDouble())
             val jitterScale = sin(rawT * PI) * 1.5
-            val jitterX = if (jitterScale > 1e-5) random.nextDouble(-jitterScale, jitterScale) else 0.0
-            val jitterY = if (jitterScale > 1e-5) random.nextDouble(-jitterScale, jitterScale) else 0.0
+            val jitterX =
+                if (jitterScale > 1e-5) random.nextDouble(-jitterScale, jitterScale) else 0.0
+            val jitterY =
+                if (jitterScale > 1e-5) random.nextDouble(-jitterScale, jitterScale) else 0.0
             val jx = (bx + jitterX).roundToInt()
             val jy = (by + jitterY).roundToInt()
             if (i == 0) {
@@ -236,10 +236,7 @@ object InputControlUtils {
 
     fun cubicBezier(t: Double, p0: Double, p1: Double, p2: Double, p3: Double): Double {
         val mt = 1.0 - t
-        return mt * mt * mt * p0 +
-                3 * mt * mt * t * p1 +
-                3 * mt * t * t * p2 +
-                t * t * t * p3
+        return mt * mt * mt * p0 + 3 * mt * mt * t * p1 + 3 * mt * t * t * p2 + t * t * t * p3
     }
 
     /**

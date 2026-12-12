@@ -125,7 +125,10 @@ fun ProviderListScreen(
         }, containerColor = MaterialTheme.colorScheme.surfaceContainer
     ) { innerPadding ->
         Column(
-            modifier = Modifier.fillMaxSize().padding(innerPadding).padding(horizontal = 30.dp)
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .padding(horizontal = 30.dp)
                 .verticalScroll(scrollState)
         ) {
             if (modelsData.providers.isEmpty()) {
@@ -141,15 +144,20 @@ fun ProviderListScreen(
                     val isActiveProvider = provider.id == modelsData.activeProviderId
                     val activeModel = if (isActiveProvider) modelsData.activeModel else null
                     Row(
-                        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
-                        .clickable {
-                            clickVibrate(vibrator)
-                            onEditProvider(provider.id)
-                        }.background(MaterialTheme.colorScheme.surfaceContainerLowest)
-                        .padding(horizontal = 20.dp, vertical = 12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable {
+                                clickVibrate(vibrator)
+                                onEditProvider(provider.id)
+                            }
+                            .background(MaterialTheme.colorScheme.surfaceContainerLowest)
+                            .padding(horizontal = 20.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically) {
                         Column(
-                            modifier = Modifier.weight(1f).padding(end = 8.dp)
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(end = 8.dp)
                         ) {
                             Text(
                                 text = provider.name.ifBlank { stringResource(R.string.unnamed_provider) },
@@ -372,7 +380,10 @@ fun ProviderEditScreen(
     ) { innerPadding ->
         if (selectedTab == 0) {
             Column(
-                modifier = Modifier.fillMaxSize().padding(innerPadding).imePadding()
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+                    .imePadding()
                     .verticalScroll(rememberScrollState())
                     .padding(horizontal = 30.dp, vertical = 16.dp)
             ) {
@@ -480,13 +491,17 @@ fun ProviderEditScreen(
             }
         } else {
             Column(
-                modifier = Modifier.fillMaxSize().padding(innerPadding)
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
                     .padding(horizontal = 24.dp, vertical = 12.dp)
             ) {
                 if (isMultiSelect) {
                     val allSelected = models.isNotEmpty() && selectedModelIds.size == models.size
                     Row(
-                        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
                             .background(MaterialTheme.colorScheme.surfaceContainerHigh)
                             .padding(horizontal = 8.dp, vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically
@@ -614,14 +629,17 @@ fun ProviderEditScreen(
                                 }
                             }
                             Row(
-                                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
                                     .background(
                                         if (isMultiSelect && isChecked) {
                                             MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)
                                         } else {
                                             MaterialTheme.colorScheme.surfaceContainerLowest
                                         }
-                                    ).combinedClickable(onClick = {
+                                    )
+                                    .combinedClickable(onClick = {
                                         if (isMultiSelect) {
                                             toggleSelect()
                                         } else {
@@ -631,8 +649,8 @@ fun ProviderEditScreen(
                                         clickVibrate(vibrator)
                                         isMultiSelect = true
                                         selectedModelIds = selectedModelIds + model.id
-                                    }).padding(8.dp),
-                                verticalAlignment = Alignment.CenterVertically
+                                    })
+                                    .padding(8.dp), verticalAlignment = Alignment.CenterVertically
                             ) {
                                 if (isMultiSelect) {
                                     Checkbox(
@@ -665,9 +683,12 @@ fun ProviderEditScreen(
                                 }
                                 if (!isMultiSelect) {
                                     Icon(
-                                        Icons.Default.Edit,null,
+                                        Icons.Default.Edit,
+                                        null,
                                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.padding(end = 6.dp).size(18.dp)
+                                        modifier = Modifier
+                                            .padding(end = 6.dp)
+                                            .size(18.dp)
                                     )
                                 }
                             }
@@ -769,7 +790,9 @@ private fun RemoteModelPickerDialog(
                             }
                         }
                         Row(
-                            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp))
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(8.dp))
                                 .clickable(enabled = !alreadyAdded) { toggle() },
                             verticalAlignment = Alignment.CenterVertically
                         ) {
@@ -781,7 +804,9 @@ private fun RemoteModelPickerDialog(
                             )
                             Text(
                                 modelId,
-                                Modifier.weight(1f).padding(end = 8.dp),
+                                Modifier
+                                    .weight(1f)
+                                    .padding(end = 8.dp),
                                 style = MaterialTheme.typography.bodyMedium,
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis
@@ -809,7 +834,10 @@ private fun RemoteModelPickerDialog(
 
 @Composable
 private fun ModelEditDialog(
-    initial: ModelConfig?, onDismiss: () -> Unit, onConfirm: (ModelConfig) -> Unit,vibrator: Vibrator
+    initial: ModelConfig?,
+    onDismiss: () -> Unit,
+    onConfirm: (ModelConfig) -> Unit,
+    vibrator: Vibrator
 ) {
     var modelName by remember(initial) { mutableStateOf(initial?.name ?: "") }
     var reasoningEnabled by remember(initial) {
@@ -863,11 +891,15 @@ private fun ModelEditDialog(
                         if (trigger > 0) scrollState.animateScrollTo(scrollState.maxValue)
                     }
                     Column(
-                        modifier = Modifier.fillMaxWidth().heightIn(max = 260.dp)
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 260.dp)
                             .verticalScroll(scrollState)
                     ) {
                         Row(
-                            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp))
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(8.dp))
                                 .clickable { selectedTierIndex = -1 },
                             verticalAlignment = Alignment.CenterVertically
                         ) {
@@ -890,7 +922,10 @@ private fun ModelEditDialog(
                                     onClick = { selectedTierIndex = index })
                                 SmallTextField(
                                     tierValue, { tiers[index] = it },
-                                    Modifier.padding(vertical = 3.dp).weight(1f).background(
+                                    Modifier
+                                        .padding(vertical = 3.dp)
+                                        .weight(1f)
+                                        .background(
                                             color = MaterialTheme.colorScheme.surfaceContainerLowest,
                                             shape = RoundedCornerShape(40)
                                         ),
@@ -1037,13 +1072,14 @@ fun ModelSelectorDialog(
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(top = 12.dp, bottom = 4.dp, start = 4.dp, end = 4.dp)
+                                        .padding(
+                                            top = 12.dp, bottom = 4.dp, start = 4.dp, end = 4.dp
+                                        )
                                 )
                             }
                             items(
                                 items = providerModels,
-                                key = { "${provider.id}_${it.id}" }
-                            ) { model ->
+                                key = { "${provider.id}_${it.id}" }) { model ->
                                 val isSelected =
                                     modelsData.activeProviderId == provider.id && modelsData.activeModelId == model.id
                                 Row(
@@ -1061,15 +1097,12 @@ fun ModelSelectorDialog(
                                             onSelectModel(provider.id, model.id)
                                         }
                                         .padding(horizontal = 4.dp, vertical = 6.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
+                                    verticalAlignment = Alignment.CenterVertically) {
                                     RadioButton(
-                                        selected = isSelected,
-                                        onClick = {
+                                        selected = isSelected, onClick = {
                                             clickVibrate(vibrator)
                                             onSelectModel(provider.id, model.id)
-                                        }
-                                    )
+                                        })
                                     Spacer(Modifier.width(4.dp))
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
@@ -1101,16 +1134,12 @@ fun ModelSelectorDialog(
             TextButton(onClick = onDismiss) {
                 Text(stringResource(R.string.cancel))
             }
-        }
-    )
+        })
 }
 
 @Composable
 fun ReasoningTierSelectorDialog(
-    model: ModelConfig,
-    vibrator: Vibrator,
-    onDismiss: () -> Unit,
-    onSelectTier: (String?) -> Unit
+    model: ModelConfig, vibrator: Vibrator, onDismiss: () -> Unit, onSelectTier: (String?) -> Unit
 ) {
     val isDefaultSelected =
         model.selectedTier.isNullOrBlank() || model.selectedTier == REASONING_DEFAULT_KEY
@@ -1126,24 +1155,19 @@ fun ReasoningTierSelectorDialog(
                     .heightIn(max = 360.dp)
                     .verticalScroll(scrollState)
             ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(8.dp))
-                        .clickable {
-                            clickVibrate(vibrator)
-                            onSelectTier(null)
-                        }
-                        .padding(vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
+                Row(modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable {
+                        clickVibrate(vibrator)
+                        onSelectTier(null)
+                    }
+                    .padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                     RadioButton(
-                        selected = isDefaultSelected,
-                        onClick = {
+                        selected = isDefaultSelected, onClick = {
                             clickVibrate(vibrator)
                             onSelectTier(null)
-                        }
-                    )
+                        })
                     Text(
                         text = stringResource(R.string.reasoning_tier_default),
                         style = MaterialTheme.typography.bodyLarge
@@ -1161,18 +1185,14 @@ fun ReasoningTierSelectorDialog(
                                 onSelectTier(tier)
                             }
                             .padding(vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
+                        verticalAlignment = Alignment.CenterVertically) {
                         RadioButton(
-                            selected = isSelected,
-                            onClick = {
+                            selected = isSelected, onClick = {
                                 clickVibrate(vibrator)
                                 onSelectTier(tier)
-                            }
-                        )
+                            })
                         Text(
-                            text = tier,
-                            style = MaterialTheme.typography.bodyLarge
+                            text = tier, style = MaterialTheme.typography.bodyLarge
                         )
                     }
                 }
@@ -1183,6 +1203,5 @@ fun ReasoningTierSelectorDialog(
             TextButton(onClick = onDismiss) {
                 Text(stringResource(R.string.cancel))
             }
-        }
-    )
+        })
 }

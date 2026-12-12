@@ -27,9 +27,10 @@ fun getDefaultLauncherPackage(context: Context): String? {
     val intent = Intent(Intent.ACTION_MAIN).apply {
         addCategory(Intent.CATEGORY_HOME)
     }
-    return context.packageManager
-        .resolveActivityCompat(intent, PackageManager.MATCH_DEFAULT_ONLY)
-        ?.activityInfo?.packageName
+    return context.packageManager.resolveActivityCompat(
+            intent,
+            PackageManager.MATCH_DEFAULT_ONLY
+        )?.activityInfo?.packageName
 }
 
 private val APP_PACKAGES = ConcurrentHashMap<String, String>()
@@ -75,9 +76,10 @@ private val APP_PACKAGES_SPECIAL = linkedMapOf(
 
 fun getDefaultBrowserPackage(context: Context): String? {
     val intent = Intent(Intent.ACTION_VIEW, "https://example.com".toUri())
-    return context.packageManager
-        .resolveActivityCompat(intent, PackageManager.MATCH_DEFAULT_ONLY)
-        ?.activityInfo?.packageName?.takeIf { it != "android" }
+    return context.packageManager.resolveActivityCompat(
+            intent,
+            PackageManager.MATCH_DEFAULT_ONLY
+        )?.activityInfo?.packageName?.takeIf { it != "android" }
 }
 
 fun getPackageName(appName: String): String? {
@@ -149,7 +151,8 @@ suspend fun init(context: Context) {
         }
 
         val resolvedEntries: List<ResolvedAppEntry> = if (installedApps.size < 5) {
-            val launcherApps = pm.queryIntentActivitiesCompat(launcherIntent, PackageManager.MATCH_ALL)
+            val launcherApps =
+                pm.queryIntentActivitiesCompat(launcherIntent, PackageManager.MATCH_ALL)
 
             if (launcherApps.isEmpty()) {
                 emptyList()

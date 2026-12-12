@@ -53,10 +53,7 @@ fun SmallTitle(text: String) {
 
 @Composable
 fun SwitchRow(
-    text: String,
-    checked: Boolean,
-    onCheckedChange: ((Boolean) -> Unit)?,
-    vibrator: Vibrator
+    text: String, checked: Boolean, onCheckedChange: ((Boolean) -> Unit)?, vibrator: Vibrator
 ) {
     Row(
         modifier = Modifier
@@ -69,8 +66,7 @@ fun SwitchRow(
                 onValueChange = {
                     onCheckedChange?.invoke(it)
                     clickVibrate(vibrator)
-                }
-            )
+                })
             .background(MaterialTheme.colorScheme.surfaceContainerLowest)
             .padding(horizontal = 20.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,

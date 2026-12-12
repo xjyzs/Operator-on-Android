@@ -1,6 +1,5 @@
 <resources>
     <string name="app_name">Operator</string>
-    <string name="title_activity_input_dialog">InputDialogActivity</string>
     <string name="title_activity_dialog">DialogActivity</string>
     <string name="title_activity_config">ConfigActivity</string>
     <string name="title_activity_welcome">WelcomeActivity</string>
@@ -32,21 +31,14 @@
     <string name="ai_answering">AI is currently running</string>
     <string name="accessibility_permission_request">%s requests accessibility permission</string>
     <string name="accessibility_permission_text">Once enabled, AI can obtain detailed screen layout information.\nIf the button is grayed out, please go to this app\'s detail settings and tap the menu in the top-right corner to remove the restriction.</string>
-    <string name="clear_history_title">Clear History</string>
-    <string name="clear_history_text">Once cleared, history cannot be recovered. Are you sure you want to clear it?</string>
-    <string name="clear_tokens_title">Clear Token Records</string>
-    <string name="clear_tokens_text">Once cleared, the records cannot be recovered. Are you sure you want to clear them?</string>
     <string name="control_section">Control</string>
     <string name="virtual_screen">Virtual Screen</string>
     <string name="view_virtual_screen">View Virtual Screen</string>
     <string name="launch_app">Launch App</string>
     <string name="input_method_section">Input Method</string>
-    <string name="clear_current_session">Clear Current Session</string>
     <string name="tokens_label">Tokens</string>
-    <string name="completion_label">Completion</string>
     <string name="output_label">Output</string>
     <string name="input_label">Input</string>
-    <string name="image_label">Image</string>
     <string name="cache_hit_label">Cache Hit</string>
     <string name="context_length_label">Context Length</string>
     <string name="output_speed_label">Output Speed</string>
@@ -54,7 +46,6 @@
     <string name="model_label">Model</string>
     <string name="select_model">Select Model</string>
     <string name="no_matching_models">No matching models</string>
-    <string name="history_section">History</string>
     <string name="remote_management">Remote Management</string>
     <string name="access_url_title">Access URLs</string>
     <string name="screen_layout_length">Screen layout (length %d)</string>
@@ -95,7 +86,6 @@
     <string name="no_models_fetched">No models fetched</string>
     <string name="select_models_to_add">Select Models to Add</string>
     <string name="search_models_hint">Search models</string>
-    <string name="already_added">Added</string>
     <string name="add_selected_count">Add (%d)</string>
     <string name="add_model">Add Model</string>
     <string name="edit_model">Edit Model</string>
@@ -127,7 +117,6 @@
 
     <!-- FloatingWindowService -->
 
-    <string name="app_list_permission_warning">App list permission not granted; some apps may not be launched or recognized</string>
     <string name="system_browser">System Browser</string>
     <string name="browser">Browser</string>
     <string name="executing">Executing</string>

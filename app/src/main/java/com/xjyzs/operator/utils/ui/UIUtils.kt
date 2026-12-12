@@ -56,8 +56,6 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -78,25 +76,23 @@ import com.xjyzs.operator.utils.InputControlUtils
 import com.xjyzs.operator.utils.NotificationUtils
 import com.xjyzs.operator.utils.RunningState
 import com.xjyzs.operator.utils.clickVibrate
-import com.xjyzs.operator.utils.getCachedAppIcon
-import com.xjyzs.operator.utils.loadAppIcon
 import com.xjyzs.operator.utils.data.BranchInfo
 import com.xjyzs.operator.utils.data.ChatMessage
 import com.xjyzs.operator.utils.data.DisplayMetricsStore
 import com.xjyzs.operator.utils.data.SharedState
 import com.xjyzs.operator.utils.data.ToolCall
 import com.xjyzs.operator.utils.execute.ShellExecutor
+import com.xjyzs.operator.utils.getCachedAppIcon
+import com.xjyzs.operator.utils.loadAppIcon
 import com.xjyzs.operator.utils.restoreImeOnLaunch
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import kotlin.time.Duration.Companion.milliseconds
 
 private val virtualDisplaySwitchScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 private val virtualDisplaySwitchMutex = Mutex()
@@ -145,7 +141,6 @@ suspend fun mainButtonAction(
                         DisplayMetricsStore.densityDpi
                     )
                 }
-                delay(500.milliseconds)
             }
             clearTextField()
             AgentController.send(text, branchParentId)
@@ -401,8 +396,8 @@ fun AssistantReasoningItem(text: String, isMainScreen: Boolean = false) {
 fun ToolCallItem(call: ToolCall, result: String?, isMainScreen: Boolean = false) {
     if (call.name == "finish" || call.name == "take_over") {
         val args = runCatching { JsonParser.parseString(call.arguments).asJsonObject }.getOrNull()
-        val message = (args?.get("message") ?: args?.get("reason"))
-            ?.takeIf { !it.isJsonNull && it.isJsonPrimitive }?.asString
+        val message = (args?.get("message")
+            ?: args?.get("reason"))?.takeIf { !it.isJsonNull && it.isJsonPrimitive }?.asString
         if (message != null) {
             Text(message)
             return
@@ -462,8 +457,7 @@ internal fun filterApps(apps: List<AppInfo>, query: String): List<AppInfo> {
     val q = query.trim()
     if (q.isEmpty()) return apps
     return apps.filter {
-        it.name.contains(q, ignoreCase = true) ||
-            it.packageName.contains(q, ignoreCase = true)
+        it.name.contains(q, ignoreCase = true) || it.packageName.contains(q, ignoreCase = true)
     }
 }
 
@@ -494,10 +488,8 @@ fun AppSelectorDialog(
                 var filter by remember { mutableStateOf("") }
                 val initialIgnoredSet = remember(apps, showSwitch) {
                     if (showSwitch) {
-                        apps.asSequence()
-                            .filter { SharedState.isIgnoreAppLayout(it.packageName) }
-                            .map { it.packageName }
-                            .toSet()
+                        apps.asSequence().filter { SharedState.isIgnoreAppLayout(it.packageName) }
+                            .map { it.packageName }.toSet()
                     } else {
                         emptySet()
                     }
@@ -523,16 +515,14 @@ fun AppSelectorDialog(
                         leadingIcon = { Icon(Icons.Default.Search, null) })
                     LazyColumn(modifier = Modifier.fillMaxSize()) {
                         items(
-                            filteredApps,
-                            key = { it.packageName }) { app ->
-                            val isIgnored =
-                                remember(app.packageName) {
-                                    mutableStateOf(
-                                        SharedState.isIgnoreAppLayout(
-                                            app.packageName
-                                        )
+                            filteredApps, key = { it.packageName }) { app ->
+                            val isIgnored = remember(app.packageName) {
+                                mutableStateOf(
+                                    SharedState.isIgnoreAppLayout(
+                                        app.packageName
                                     )
-                                }
+                                )
+                            }
 
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
@@ -575,8 +565,7 @@ fun AppListItem(app: AppInfo, onClick: (() -> Unit)? = null) {
     val context = LocalContext.current
     val iconSizePx = with(LocalDensity.current) { 48.dp.roundToPx() }
     val iconBitmap by produceState(
-        initialValue = getCachedAppIcon(app.packageName),
-        key1 = app.packageName
+        initialValue = getCachedAppIcon(app.packageName), key1 = app.packageName
     ) {
         if (value == null) {
             value = loadAppIcon(context, app, iconSizePx)
@@ -591,9 +580,7 @@ fun AppListItem(app: AppInfo, onClick: (() -> Unit)? = null) {
         val bmp = iconBitmap
         if (bmp != null) {
             Image(
-                bitmap = bmp,
-                contentDescription = app.name,
-                modifier = Modifier.size(48.dp)
+                bitmap = bmp, contentDescription = app.name, modifier = Modifier.size(48.dp)
             )
         } else {
             Box(
@@ -682,12 +669,9 @@ fun ChatAutoScrollEffect(
     }
 
     LaunchedEffect(lazyListState, autoScrollState) {
-        snapshotFlow { lazyListState.layoutInfo.viewportSize.height }
-            .distinctUntilChanged()
+        snapshotFlow { lazyListState.layoutInfo.viewportSize.height }.distinctUntilChanged()
             .collect { viewportHeight ->
-                if (viewportHeight > 0 && currentAnchorIndex > 0 &&
-                    autoScrollState.shouldAutoScroll && !lazyListState.isScrollInProgress
-                ) {
+                if (viewportHeight > 0 && currentAnchorIndex > 0 && autoScrollState.shouldAutoScroll && !lazyListState.isScrollInProgress) {
                     scrollToBottom(currentAnchorIndex)
                 }
             }

@@ -130,7 +130,6 @@ import com.xjyzs.operator.ui.ModelSelectorDialog
 import com.xjyzs.operator.ui.ReasoningTierSelectorDialog
 import com.xjyzs.operator.ui.theme.OperatorTheme
 import com.xjyzs.operator.utils.AgentController
-import com.xjyzs.operator.utils.AppInfo
 import com.xjyzs.operator.utils.InputControlUtils
 import com.xjyzs.operator.utils.RunningState
 import com.xjyzs.operator.utils.clickVibrate
@@ -152,7 +151,6 @@ import com.xjyzs.operator.utils.getInstalledApps
 import com.xjyzs.operator.utils.getVibrator
 import com.xjyzs.operator.utils.preloadAppsInBackground
 import com.xjyzs.operator.utils.restoreImeOnLaunch
-import com.xjyzs.operator.utils.verifyShellAccess
 import com.xjyzs.operator.utils.ui.AppSelectorDialog
 import com.xjyzs.operator.utils.ui.ChatAutoScrollEffect
 import com.xjyzs.operator.utils.ui.ChatAutoScrollState
@@ -162,6 +160,7 @@ import com.xjyzs.operator.utils.ui.VirtualDisplayViewer
 import com.xjyzs.operator.utils.ui.mainButtonAction
 import com.xjyzs.operator.utils.ui.parseContent
 import com.xjyzs.operator.utils.ui.rememberChatAutoScrollState
+import com.xjyzs.operator.utils.verifyShellAccess
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -402,17 +401,17 @@ fun MainUI() {
     val handleMainButton: (String) -> Unit = { textToSend ->
         val editTarget = editingMessage
         val canSend = editTarget == null || textToSend.isNotBlank() ||
-            (runningState != RunningState.STOP && runningState != RunningState.TAKE_OVER)
+                (runningState != RunningState.STOP && runningState != RunningState.TAKE_OVER)
         if (canSend) {
             scope.launch {
                 mainButtonAction(
                     textToSend, executor, context, {
-                    inputMsg = TextFieldValue("")
-                    editingMessage = null
-                }, {
-                    keyboardController?.hide()
-                    focusManager.clearFocus()
-                }, branchParentId = editTarget?.parentId
+                        inputMsg = TextFieldValue("")
+                        editingMessage = null
+                    }, {
+                        keyboardController?.hide()
+                        focusManager.clearFocus()
+                    }, branchParentId = editTarget?.parentId
                 )
             }
         }

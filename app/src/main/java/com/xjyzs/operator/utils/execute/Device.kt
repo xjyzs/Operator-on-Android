@@ -16,6 +16,7 @@ import com.xjyzs.operator.utils.InputControlUtils
 import com.xjyzs.operator.utils.data.DisplayMetricsStore
 import com.xjyzs.operator.utils.data.ImageMarker
 import com.xjyzs.operator.utils.data.SharedState
+import com.xjyzs.operator.utils.ui.FloatingOverlay.Companion.HIDDEN_TRANSLATION_X
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
@@ -397,7 +398,9 @@ suspend fun swipeToEdge(
     return try {
         swipeToEdgeInternal(maxSwipes = maxSwipes, captureScreenText = {
             val (text, resolvedPkg) = captureReadableScreenText(
-                fn = "swipeToEdge", displayId = displayId, initialPackageName = currentAppPackageName
+                fn = "swipeToEdge",
+                displayId = displayId,
+                initialPackageName = currentAppPackageName
             )
             currentAppPackageName = resolvedPkg
             text
@@ -419,25 +422,19 @@ suspend fun enter(displayId: Int? = null) {
 }
 
 internal data class ResolvedApp(
-    val packageName: String,
-    val appName: String,
-    val isPackageName: Boolean
+    val packageName: String, val appName: String, val isPackageName: Boolean
 )
 
 internal fun resolveAppInfo(fn: String, app: String): ResolvedApp {
     val trimmed = app.trim()
     if (pkgExist(trimmed)) {
         return ResolvedApp(
-            packageName = trimmed,
-            appName = getAppName(trimmed),
-            isPackageName = true
+            packageName = trimmed, appName = getAppName(trimmed), isPackageName = true
         )
     }
     val packageName = getPackageName(trimmed) ?: uiError(fn, "'$app' does not exist")
     return ResolvedApp(
-        packageName = packageName,
-        appName = getAppName(packageName),
-        isPackageName = false
+        packageName = packageName, appName = getAppName(packageName), isPackageName = false
     )
 }
 
@@ -453,9 +450,7 @@ internal fun applyLaunchPriorityMapping(resolved: ResolvedApp, rawApp: String) {
 }
 
 suspend fun launch(
-    app: String,
-    displayId: Int? = null,
-    onResolved: ((appName: String) -> Unit)? = null
+    app: String, displayId: Int? = null, onResolved: ((appName: String) -> Unit)? = null
 ) {
     lastMarker = null
     val resolved = resolveApp("launch", app)
@@ -469,8 +464,7 @@ suspend fun launch(
 }
 
 suspend fun forceStop(
-    app: String,
-    onResolved: ((appName: String) -> Unit)? = null
+    app: String, onResolved: ((appName: String) -> Unit)? = null
 ) {
     lastMarker = null
     val resolved = resolveApp("forceStop", app)
@@ -659,7 +653,7 @@ suspend fun waitForViewGone(view: View) {
         }
 
         preDrawListener = ViewTreeObserver.OnPreDrawListener {
-            if (view.translationX == 114514f || !view.isAttachedToWindow || view.visibility != View.VISIBLE || view.windowVisibility != View.VISIBLE) {
+            if (view.translationX == HIDDEN_TRANSLATION_X || !view.isAttachedToWindow || view.visibility != View.VISIBLE || view.windowVisibility != View.VISIBLE) {
                 cleanup()
                 if (cont.isActive) {
                     cont.resume(Unit) {}

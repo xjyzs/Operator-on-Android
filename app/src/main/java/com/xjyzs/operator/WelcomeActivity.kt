@@ -78,9 +78,9 @@ import com.xjyzs.operator.utils.verifyShellAccess
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import rikka.shizuku.Shizuku
 import kotlin.time.Duration.Companion.milliseconds
 
@@ -179,16 +179,16 @@ fun WelcomeUI() {
                     options.forEachIndexed { index, label ->
                         SegmentedButton(
                             shape = SegmentedButtonDefaults.itemShape(
-                            index = index, count = options.size
-                        ), onClick = {
-                            if (useShizuku != index) {
-                                useShizuku = index
-                                apiPref.edit(commit = true) {
-                                    putBoolean("useShizuku", useShizuku == 1)
+                                index = index, count = options.size
+                            ), onClick = {
+                                if (useShizuku != index) {
+                                    useShizuku = index
+                                    apiPref.edit(commit = true) {
+                                        putBoolean("useShizuku", useShizuku == 1)
+                                    }
+                                    detectTrigger = !detectTrigger
                                 }
-                                detectTrigger = !detectTrigger
-                            }
-                        }, selected = index == useShizuku, label = { Text(label) })
+                            }, selected = index == useShizuku, label = { Text(label) })
                     }
                 }
                 Spacer(Modifier.size(40.dp))
@@ -291,7 +291,9 @@ fun WelcomeUI() {
                 Spacer(Modifier.height(16.dp))
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                     Button({
-                        if (SharedState.apiUrl.isBlank() && apiPref.getString("apiUrl", "").isNullOrEmpty()) {
+                        if (SharedState.apiUrl.isBlank() && apiPref.getString("apiUrl", "")
+                                .isNullOrEmpty()
+                        ) {
                             context.startActivity(Intent(context, MainActivity::class.java))
                             context.startActivity(Intent(context, ConfigActivity::class.java))
                         } else {
@@ -319,12 +321,13 @@ fun PermissionItem(
     desc: String,
     onClick: () -> Unit
 ) {
-    Row(Modifier
-        .fillMaxWidth()
-        .clip(RoundedCornerShape(16.dp))
-        .clickable { onClick() }
-        .background(if (granted) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer)
-        .padding(vertical = 12.dp, horizontal = 16.dp),
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .clickable { onClick() }
+            .background(if (granted) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer)
+            .padding(vertical = 12.dp, horizontal = 16.dp),
         verticalAlignment = Alignment.CenterVertically) {
         Icon(
             if (granted) Icons.Default.CheckCircle else icon, null, Modifier.size(36.dp)

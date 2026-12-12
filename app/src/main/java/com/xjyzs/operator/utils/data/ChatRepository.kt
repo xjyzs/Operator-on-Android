@@ -22,8 +22,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
 data class BranchInfo(
-    val index: Int,
-    val count: Int
+    val index: Int, val count: Int
 )
 
 object ChatRepository {
@@ -56,11 +55,10 @@ object ChatRepository {
     val sessionTokens: StateFlow<SessionTokens> = _sessionTokens.asStateFlow()
 
     /** {tool_call_id: 结果} */
-    val toolResults: StateFlow<Map<String, String>> = messages
-        .map { list -> list.filter { it.role == Role.TOOL && it.toolCallId != null }
-            .associate { it.toolCallId!! to it.text } }
-        .distinctUntilChanged()
-        .stateIn(scope, SharingStarted.Eagerly, emptyMap())
+    val toolResults: StateFlow<Map<String, String>> = messages.map { list ->
+        list.filter { it.role == Role.TOOL && it.toolCallId != null }
+            .associate { it.toolCallId!! to it.text }
+    }.distinctUntilChanged().stateIn(scope, SharingStarted.Eagerly, emptyMap())
 
     suspend fun init(context: Context) {
         if (ready.isCompleted) return
@@ -112,12 +110,11 @@ object ChatRepository {
         computeActivePath(allSessionMessages, preferredChild)
 
     internal fun computeActivePath(
-        allMessages: List<ChatMessage>,
-        preferredChild: Map<Long, Long>
+        allMessages: List<ChatMessage>, preferredChild: Map<Long, Long>
     ): Pair<List<ChatMessage>, Map<Long, BranchInfo>> {
         if (allMessages.isEmpty()) return emptyList<ChatMessage>() to emptyMap()
-        val childrenByParent = allMessages.groupBy { it.parentId }
-            .mapValues { (_, list) -> list.sortedBy { it.id } }
+        val childrenByParent =
+            allMessages.groupBy { it.parentId }.mapValues { (_, list) -> list.sortedBy { it.id } }
 
         val maxSub = HashMap<Long, Long>(allMessages.size * 2)
         for (m in allMessages) maxSub[m.id] = m.id
@@ -144,8 +141,8 @@ object ChatRepository {
             val siblings = childrenByParent[curParentId].orEmpty()
             if (siblings.isEmpty()) break
             val prefId = preferredChild[curParentId]
-            val chosen = siblings.find { it.id == prefId }
-                ?: siblings.maxBy { maxSub[it.id] ?: it.id }
+            val chosen =
+                siblings.find { it.id == prefId } ?: siblings.maxBy { maxSub[it.id] ?: it.id }
             if (!visited.add(chosen.id)) break
             active += chosen
             val idx = siblings.indexOfFirst { it.id == chosen.id } + 1
@@ -173,10 +170,7 @@ object ChatRepository {
         var lastId = list.lastOrNull()?.id ?: 0L
         val fixes = missing.map {
             val m = ChatMessage(
-                parentId = lastId,
-                role = Role.TOOL,
-                text = "cancelled",
-                toolCallId = it.id
+                parentId = lastId, role = Role.TOOL, text = "cancelled", toolCallId = it.id
             )
             val saved = m.copy(id = dao.insert(m.toEntity(sessionId)))
             allSessionMessages = allSessionMessages + saved
@@ -235,7 +229,8 @@ object ChatRepository {
         ready.await()
         repoMutex.withLock {
             val msg = allSessionMessages.find { it.id == messageId } ?: return
-            val siblings = allSessionMessages.filter { it.parentId == msg.parentId }.sortedBy { it.id }
+            val siblings =
+                allSessionMessages.filter { it.parentId == msg.parentId }.sortedBy { it.id }
             val curIdx = siblings.indexOfFirst { it.id == messageId }
             if (curIdx < 0) return
             val newIdx = curIdx + delta
@@ -284,8 +279,7 @@ object ChatRepository {
     }
 
     suspend fun removeTrailing(
-        restoreSiblingIfEmpty: Boolean = false,
-        pred: (ChatMessage) -> Boolean
+        restoreSiblingIfEmpty: Boolean = false, pred: (ChatMessage) -> Boolean
     ) {
         repoMutex.withLock {
             removeTrailingLocked(restoreSiblingIfEmpty, pred)
@@ -293,8 +287,7 @@ object ChatRepository {
     }
 
     private suspend fun removeTrailingLocked(
-        restoreSiblingIfEmpty: Boolean,
-        pred: (ChatMessage) -> Boolean
+        restoreSiblingIfEmpty: Boolean, pred: (ChatMessage) -> Boolean
     ) {
         var removedAny = false
         while (true) {
@@ -331,7 +324,8 @@ object ChatRepository {
                 val cleaned = tail.copy(toolCalls = emptyList())
                 val idxAll = allSessionMessages.indexOfLast { it.id == tail.id }
                 if (idxAll >= 0) {
-                    allSessionMessages = allSessionMessages.toMutableList().also { it[idxAll] = cleaned }
+                    allSessionMessages =
+                        allSessionMessages.toMutableList().also { it[idxAll] = cleaned }
                 }
                 _messages.value = _messages.value.dropLast(1) + cleaned
                 dao.update(cleaned.toEntity(sessionId))
@@ -339,7 +333,8 @@ object ChatRepository {
             removeTrailingLocked(restoreSiblingIfEmpty = false) {
                 it.role == Role.ASSISTANT && it.text.isBlank() && it.toolCalls.isEmpty()
             }
-            val last = _messages.value.lastOrNull()?.takeIf { it.status == Status.STREAMING } ?: return
+            val last =
+                _messages.value.lastOrNull()?.takeIf { it.status == Status.STREAMING } ?: return
             val next = last.copy(status = status)
             val idxAll = allSessionMessages.indexOfLast { it.id == last.id }
             if (idxAll >= 0) {
@@ -419,14 +414,14 @@ object ChatRepository {
             tokensDao.upsert(entry.toEntity())
             if (targetSessionId == sessionId) {
                 sessionTokensByMessageId[messageId] = entry
-                _sessionTokens.value = aggregateBranchTokens(_messages.value, sessionTokensByMessageId)
+                _sessionTokens.value =
+                    aggregateBranchTokens(_messages.value, sessionTokensByMessageId)
             }
         }
     }
 
     internal fun aggregateBranchTokens(
-        messages: List<ChatMessage>,
-        tokensByMessageId: Map<Long, MessageTokens>
+        messages: List<ChatMessage>, tokensByMessageId: Map<Long, MessageTokens>
     ): SessionTokens {
         var completionTokens = 0L
         var promptTokens = 0L
@@ -479,9 +474,7 @@ object ChatRepository {
     }
 
     internal fun resolveInitialSessionId(
-        savedSessionId: Long,
-        existingSessionIds: Collection<Long>,
-        maxDbSessionId: Long
+        savedSessionId: Long, existingSessionIds: Collection<Long>, maxDbSessionId: Long
     ): Long = when {
         savedSessionId in existingSessionIds -> savedSessionId
         savedSessionId > 0L && savedSessionId == maxDbSessionId + 1 -> savedSessionId

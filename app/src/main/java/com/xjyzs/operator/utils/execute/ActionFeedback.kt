@@ -172,10 +172,7 @@ object ActionFeedback {
                 deadDirs.clear()
                 deadTaps.clear()
                 String.format(
-                    Locale.US,
-                    "Content scrolled %.0f%% (of %.0f%% drag).\n",
-                    movedPct,
-                    expectedPct
+                    Locale.US, "Content scrolled %.0f%% (of %.0f%% drag).\n", movedPct, expectedPct
                 )
             }
             // 到边界

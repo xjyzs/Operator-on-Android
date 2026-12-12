@@ -1,7 +1,3 @@
-/**
- * 远程管理服务器
- */
-
 package com.xjyzs.operator
 
 import androidx.compose.runtime.mutableIntStateOf
@@ -61,7 +57,7 @@ object WebRemoteServer {
 
     fun start(port: Int = 31415) {
         stop()
-        RemoteBridge.port.value = port
+        RemoteBridge.port.intValue = port
         val s = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         scope = s
         val server = embeddedServer(CIO, port = port, host = "::") {
@@ -161,13 +157,15 @@ object WebRemoteServer {
     private fun messagesJson(): String {
         val arr = JSONArray()
         for (msg in ChatRepository.messages.value) {
-            arr.put(JSONObject().put("role", msg.role.name.lowercase()).put("text", msg.toWebText()))
+            arr.put(
+                JSONObject().put("role", msg.role.name.lowercase()).put("text", msg.toWebText())
+            )
         }
         return JSONObject().put("type", "messages").put("data", arr).toString()
     }
 
     fun getAllUrls(): List<String> {
-        val p = RemoteBridge.port.value
+        val p = RemoteBridge.port.intValue
         if (p == 0) return emptyList()
         val urls = mutableListOf<String>()
         try {

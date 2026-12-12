@@ -123,9 +123,7 @@ private fun ChatMessage.hasImage() = inlineImages.isNotEmpty()
 
 /** 在发给 AI 的图片上绘制坐标标尺与点击/滑动标识，不修改内存中保存的原图 */
 internal fun annotateImage(
-    dataUrl: String,
-    marker: ImageMarker? = null,
-    drawRuler: Boolean = false
+    dataUrl: String, marker: ImageMarker? = null, drawRuler: Boolean = false
 ): String {
     if (marker == null && !drawRuler) return dataUrl
     val b64 = dataUrl.substringAfter("base64,")
@@ -147,10 +145,7 @@ internal fun annotateImage(
         val canvas = Canvas(bitmap)
         if (drawRuler) {
             BitmapEditor.drawRuler(
-                canvas = canvas,
-                width = bitmap.width,
-                height = bitmap.height,
-                pxPerDp = pxPerDp
+                canvas = canvas, width = bitmap.width, height = bitmap.height, pxPerDp = pxPerDp
             )
         }
         when (marker) {

@@ -169,8 +169,7 @@ class InputControlService : IInputControl.Stub() {
     private fun resolveClipboardService(): Pair<Any, String>? {
         val binder = ServiceManager.getService("clipboard") ?: return null
         val iClipboard = Class.forName("android.content.IClipboard\$Stub")
-            .getMethod("asInterface", IBinder::class.java)
-            .invoke(null, binder) ?: return null
+            .getMethod("asInterface", IBinder::class.java).invoke(null, binder) ?: return null
         val pkg = if (android.os.Process.myUid() == 0) "android" else "com.android.shell"
         return iClipboard to pkg
     }
@@ -228,8 +227,7 @@ class InputControlService : IInputControl.Stub() {
         try {
             val (iClipboard, pkg) = resolveClipboardService() ?: return
             val method = iClipboard.javaClass.methods.firstOrNull {
-                it.name == "setPrimaryClip" &&
-                        it.parameterTypes.firstOrNull() == android.content.ClipData::class.java
+                it.name == "setPrimaryClip" && it.parameterTypes.firstOrNull() == android.content.ClipData::class.java
             } ?: return
             val clip = android.content.ClipData.newPlainText("text", text ?: "")
             val args = fillClipboardArgs(method.parameterTypes, pkg, getCurrentUserId(), clip)
@@ -852,9 +850,7 @@ class InputControlService : IInputControl.Stub() {
             val token = getDisplayTokenForId(scClass, displayId)
             if (token != null) {
                 val method = scClass.methods.firstOrNull {
-                    it.name == "screenshot" &&
-                            it.returnType == Bitmap::class.java &&
-                            it.parameterTypes.firstOrNull() == IBinder::class.java
+                    it.name == "screenshot" && it.returnType == Bitmap::class.java && it.parameterTypes.firstOrNull() == IBinder::class.java
                 }
                 if (method != null) {
                     method.isAccessible = true
@@ -889,7 +885,8 @@ class InputControlService : IInputControl.Stub() {
                     Int::class.javaPrimitiveType
                 )
                 method.isAccessible = true
-                val bitmap = method.invoke(null, Rect(0, 0, width, height), width, height, 0) as? Bitmap
+                val bitmap =
+                    method.invoke(null, Rect(0, 0, width, height), width, height, 0) as? Bitmap
                 if (bitmap != null) {
                     return bitmap
                 }
@@ -910,7 +907,9 @@ class InputControlService : IInputControl.Stub() {
                 }
             }
             runCatching {
-                val m = scClass.getDeclaredMethod("getPhysicalDisplayToken", Long::class.javaPrimitiveType)
+                val m = scClass.getDeclaredMethod(
+                    "getPhysicalDisplayToken", Long::class.javaPrimitiveType
+                )
                 m.isAccessible = true
                 return m.invoke(null, displayId.toLong()) as? IBinder
             }

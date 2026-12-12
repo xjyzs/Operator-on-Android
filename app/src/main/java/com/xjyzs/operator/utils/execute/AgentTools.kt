@@ -18,8 +18,7 @@ object AgentTools {
 
     val all = listOf(
         fn(
-            name = "ui_js",
-            desc = """
+            name = "ui_js", desc = """
                     Run async JavaScript to control the Android UI. End the script when you need to see a new screen.
                     If `ui.observe()` is not called, `<ui>` and a screenshot are automatically provided in the next user message after execution.
                     Calling `ui.observe(opts?)` immediately captures the current screen.
@@ -54,11 +53,9 @@ object AgentTools {
                       observe(opts?: ObserveOpts): Promise<string>;
                     };
                     ```
-                """.trimIndent(),
-            props = mapOf(
+                """.trimIndent(), props = mapOf(
                 "code" to mapOf(
-                    "type" to "string",
-                    "description" to "Async JavaScript statements to execute."
+                    "type" to "string", "description" to "Async JavaScript statements to execute."
                 )
             )
         ), fn(

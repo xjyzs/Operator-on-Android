@@ -2,7 +2,6 @@ package com.xjyzs.operator
 
 import android.content.Context
 import android.content.Intent
-import android.os.Build
 import android.os.Bundle
 import android.os.Looper
 import android.os.Parcelable
@@ -49,7 +48,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
@@ -74,9 +72,9 @@ import androidx.navigation3.ui.NavDisplay
 import androidx.navigationevent.compose.NavigationBackHandler
 import androidx.navigationevent.compose.NavigationEventState
 import androidx.navigationevent.compose.rememberNavigationEventState
-import com.xjyzs.filetransfer.ui.animation.predictiveback.ScalePredictiveBackAnimation
-import com.xjyzs.filetransfer.ui.navigation.rememberNavigator
-import com.xjyzs.filetransfer.ui.viewmodel.PredictiveBackExitDirection
+import com.xjyzs.operator.ui.animation.predictiveback.ScalePredictiveBackAnimation
+import com.xjyzs.operator.ui.navigation.rememberNavigator
+import com.xjyzs.operator.ui.viewmodel.PredictiveBackExitDirection
 import com.xjyzs.operator.ui.ProviderEditScreen
 import com.xjyzs.operator.ui.ProviderListScreen
 import com.xjyzs.operator.ui.theme.OperatorTheme
@@ -155,7 +153,9 @@ fun ConfigUI() {
                     onPop = { key -> predictiveBackHandler.onPagePop(key, scope) }) { content ->
                     with(predictiveBackHandler) {
                         Box(
-                            Modifier.fillMaxSize().predictiveBackAnimationDecorator(
+                            Modifier
+                                .fillMaxSize()
+                                .predictiveBackAnimationDecorator(
                                     gestureState?.transitionState,
                                     content.contentKey,
                                     navigator.current()
@@ -269,8 +269,12 @@ private fun ConfigMainScreen(
         }, containerColor = MaterialTheme.colorScheme.surfaceContainer
     ) { innerPadding ->
         Column(
-            Modifier.fillMaxSize().padding(innerPadding)
-                .padding(horizontal = 30.dp).imePadding().verticalScroll(scrollState)
+            Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .padding(horizontal = 30.dp)
+                .imePadding()
+                .verticalScroll(scrollState)
         ) {
             SmallTitle(stringResource(R.string.general_section))
             var overlayEnabled by remember {
@@ -299,7 +303,8 @@ private fun ConfigMainScreen(
                 Column {
                     Spacer(Modifier.size(8.dp))
                     Column(
-                        Modifier.clip(RoundedCornerShape(10.dp))
+                        Modifier
+                            .clip(RoundedCornerShape(10.dp))
                             .background(MaterialTheme.colorScheme.surfaceContainerLowest)
                             .padding(horizontal = 20.dp, vertical = 8.dp)
                     ) {
@@ -339,7 +344,9 @@ private fun ConfigMainScreen(
                 Column {
                     Spacer(Modifier.size(8.dp))
                     Column(
-                        Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
                             .background(MaterialTheme.colorScheme.surfaceContainerLowest)
                             .padding(horizontal = 20.dp, vertical = 8.dp)
                     ) {
@@ -366,7 +373,9 @@ private fun ConfigMainScreen(
                 Column {
                     Spacer(Modifier.size(8.dp))
                     Column(
-                        Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
                             .background(MaterialTheme.colorScheme.surfaceContainerLowest)
                             .padding(horizontal = 20.dp, vertical = 8.dp)
                     ) {

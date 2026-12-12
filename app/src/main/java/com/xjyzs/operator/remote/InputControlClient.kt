@@ -39,20 +39,15 @@ class InputControlClient private constructor(
         binder.linkToDeath(deathRecipient, 0)
     }
 
-    fun downSync(x: Int, y: Int, displayId: Int) =
-        runCatching { service.downSync(x, y, displayId) }
+    fun downSync(x: Int, y: Int, displayId: Int) = runCatching { service.downSync(x, y, displayId) }
 
-    fun moveSync(x: Int, y: Int, displayId: Int) =
-        runCatching { service.moveSync(x, y, displayId) }
+    fun moveSync(x: Int, y: Int, displayId: Int) = runCatching { service.moveSync(x, y, displayId) }
 
-    fun upSync(x: Int, y: Int, displayId: Int) =
-        runCatching { service.upSync(x, y, displayId) }
+    fun upSync(x: Int, y: Int, displayId: Int) = runCatching { service.upSync(x, y, displayId) }
 
-    fun pressImeAction(displayId: Int) =
-        runCatching { service.pressImeAction(displayId) }
+    fun pressImeAction(displayId: Int) = runCatching { service.pressImeAction(displayId) }
 
-    fun pasteShortcut(displayId: Int) =
-        runCatching { service.pasteShortcut(displayId) }
+    fun pasteShortcut(displayId: Int) = runCatching { service.pasteShortcut(displayId) }
 
     fun pressKey(keyCode: Int, displayId: Int) =
         runCatching { service.pressKey(keyCode, displayId) }
@@ -60,11 +55,9 @@ class InputControlClient private constructor(
     fun pressKeyCombo(keyCodes: IntArray, displayId: Int) =
         runCatching { service.pressKeyCombo(keyCodes, displayId) }
 
-    fun getClipboardText(): String? =
-        runCatching { service.getClipboardText() }.getOrNull()
+    fun getClipboardText(): String? = runCatching { service.getClipboardText() }.getOrNull()
 
-    fun setClipboardText(text: String) =
-        runCatching { service.setClipboardText(text) }
+    fun setClipboardText(text: String) = runCatching { service.setClipboardText(text) }
 
     /**
      * 创建虚拟屏，成功返回 displayId（≥1），失败返回 -1。
@@ -85,14 +78,11 @@ class InputControlClient private constructor(
     fun moveAppToDisplay(packageName: String, displayId: Int) =
         runCatching { service.moveAppToDisplay(packageName, displayId) }
 
-    fun setSize(width: Int, height: Int) =
-        runCatching { service.setSize(width, height) }
+    fun setSize(width: Int, height: Int) = runCatching { service.setSize(width, height) }
 
-    fun captureScreen(displayId: Int) =
-        runCatching { service.captureScreen(displayId) }.getOrNull()
+    fun captureScreen(displayId: Int) = runCatching { service.captureScreen(displayId) }.getOrNull()
 
-    fun getUidRxBytes(uid: Int): Long =
-        runCatching { service.getUidRxBytes(uid) }.getOrDefault(0L)
+    fun getUidRxBytes(uid: Int): Long = runCatching { service.getUidRxBytes(uid) }.getOrDefault(0L)
 
     fun destroy() {
         runCatching { service.exit() }

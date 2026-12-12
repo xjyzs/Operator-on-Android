@@ -1,4 +1,4 @@
-package com.xjyzs.filetransfer.ui.animation.predictiveback
+package com.xjyzs.operator.ui.animation.predictiveback
 
 import androidx.compose.animation.AnimatedContentTransitionScope
 import androidx.compose.animation.ContentTransform
@@ -29,8 +29,8 @@ import androidx.navigation3.ui.LocalNavAnimatedContentScope
 import androidx.navigationevent.NavigationEvent.Companion.EDGE_LEFT
 import androidx.navigationevent.NavigationEventTransitionState
 import androidx.navigationevent.NavigationEventTransitionState.InProgress
-import com.xjyzs.filetransfer.ui.util.rememberDeviceCornerRadius
-import com.xjyzs.filetransfer.ui.viewmodel.PredictiveBackExitDirection
+import com.xjyzs.operator.ui.util.rememberDeviceCornerRadius
+import com.xjyzs.operator.ui.viewmodel.PredictiveBackExitDirection
 import kotlinx.coroutines.CoroutineScope
 
 class ScalePredictiveBackAnimation(

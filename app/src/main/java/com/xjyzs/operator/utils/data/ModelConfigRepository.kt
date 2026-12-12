@@ -92,7 +92,8 @@ object ModelsSerializer : Serializer<ModelsStoreData> {
         return try {
             val text = input.readBytes().decodeToString()
             if (text.isBlank()) defaultValue
-            else (sharedGson.fromJson(text, ModelsStoreData::class.java) ?: defaultValue).normalize()
+            else (sharedGson.fromJson(text, ModelsStoreData::class.java)
+                ?: defaultValue).normalize()
         } catch (_: Exception) {
             defaultValue
         }
@@ -105,8 +106,7 @@ object ModelsSerializer : Serializer<ModelsStoreData> {
 }
 
 private val Context.modelsDataStore: DataStore<ModelsStoreData> by dataStore(
-    fileName = "models.json",
-    serializer = ModelsSerializer
+    fileName = "models.json", serializer = ModelsSerializer
 )
 
 object ModelConfigRepository {
@@ -212,7 +212,8 @@ object ModelConfigRepository {
 
     suspend fun setActiveModel(providerId: String, modelId: String) {
         appContext.modelsDataStore.updateData { current ->
-            val provider = current.providers.firstOrNull { it.id == providerId } ?: return@updateData current
+            val provider =
+                current.providers.firstOrNull { it.id == providerId } ?: return@updateData current
             if (provider.models.none { it.id == modelId }) return@updateData current
             current.copy(activeProviderId = providerId, activeModelId = modelId)
         }
@@ -281,7 +282,9 @@ suspend fun fetchRemoteModels(baseUrl: String, apiKey: String): Result<List<Stri
                     }.getOrNull()
                     throw IOException(
                         errorMsg?.takeIf { it.isNotBlank() }
-                            ?: "HTTP ${response.code}: ${bodyString.ifBlank { response.message }.take(300)}"
+                        ?: "HTTP ${response.code}: ${
+                            bodyString.ifBlank { response.message }.take(300)
+                        }"
                     )
                 }
                 val json = JsonParser.parseString(bodyString).asJsonObject

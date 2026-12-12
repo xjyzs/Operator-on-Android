@@ -31,11 +31,7 @@ enum class ShellType { ROOT, SHIZUKU }
 class ShellExecutor private constructor() {
 
     data class Result(
-        val exitCode: Int,
-        val stdout: String,
-        val stderr: String,
-        val isTimeout: Boolean = false,
-        val error: Throwable? = null
+        val exitCode: Int, val stdout: String, val stderr: String, val error: Throwable? = null
     ) {
         val isSuccess: Boolean get() = exitCode == 0 && error == null
     }
@@ -71,6 +67,7 @@ class ShellExecutor private constructor() {
                 throw IllegalStateException("未授予 Root 权限", e)
             }
         }
+
         ShellType.SHIZUKU -> createShizukuProcess()
     }
 
@@ -86,8 +83,7 @@ class ShellExecutor private constructor() {
         if (!granted) {
             throw IllegalStateException("Shizuku 未授权")
         }
-        val binder = Shizuku.getBinder()
-            ?: throw IllegalStateException("Shizuku Binder 为空")
+        val binder = Shizuku.getBinder() ?: throw IllegalStateException("Shizuku Binder 为空")
         val service = IShizukuService.Stub.asInterface(binder)
         val remote: IRemoteProcess = try {
             service.newProcess(arrayOf("sh"), null, null)
@@ -113,18 +109,31 @@ class ShellExecutor private constructor() {
 
         override fun getOutputStream(): OutputStream =
             _outputStream ?: throw IllegalStateException("Shizuku 输出流不可用")
+
         override fun getInputStream(): InputStream =
             _inputStream ?: throw IllegalStateException("Shizuku 输入流不可用")
+
         override fun getErrorStream(): InputStream =
             _errorStream ?: throw IllegalStateException("Shizuku 错误流不可用")
 
-        override fun waitFor(): Int =
-            try { remote.waitFor() } catch (e: RemoteException) { throw RuntimeException(e) }
+        override fun waitFor(): Int = try {
+            remote.waitFor()
+        } catch (e: RemoteException) {
+            throw RuntimeException(e)
+        }
 
         override fun exitValue(): Int {
-            val alive = try { remote.alive() } catch (e: RemoteException) { false }
+            val alive = try {
+                remote.alive()
+            } catch (e: RemoteException) {
+                false
+            }
             if (alive) throw IllegalThreadStateException("process is still alive")
-            return try { remote.waitFor() } catch (e: RemoteException) { throw RuntimeException(e) }
+            return try {
+                remote.waitFor()
+            } catch (e: RemoteException) {
+                throw RuntimeException(e)
+            }
         }
 
         override fun destroy() {
@@ -198,10 +207,9 @@ class ShellExecutor private constructor() {
         stderrReader = null
         process = null
     }
+
     private suspend fun drainUntilBoundary(
-        queue: LinkedBlockingQueue<String>,
-        boundary: String,
-        timeoutMs: Long
+        queue: LinkedBlockingQueue<String>, boundary: String, timeoutMs: Long
     ): Pair<Boolean, List<String>> = withContext(Dispatchers.IO) {
         val lines = mutableListOf<String>()
         val deadline = System.currentTimeMillis() + timeoutMs
@@ -210,8 +218,7 @@ class ShellExecutor private constructor() {
         while (isActive) {
             val remaining = deadline - System.currentTimeMillis()
             if (remaining <= 0) break
-            val line = queue.poll(minOf(remaining, 50L), TimeUnit.MILLISECONDS)
-                ?: continue
+            val line = queue.poll(minOf(remaining, 50L), TimeUnit.MILLISECONDS) ?: continue
             if (line == EOF_SENTINEL) {
                 queue.put(EOF_SENTINEL)
                 break
@@ -234,8 +241,9 @@ class ShellExecutor private constructor() {
             }
         }
 
-        val currentWriter = writer
-            ?: return@withLock Result(-1, "", "", error = IllegalStateException("Writer 为空"))
+        val currentWriter = writer ?: return@withLock Result(
+            -1, "", "", error = IllegalStateException("Writer 为空")
+        )
         val uuid = UUID.randomUUID().toString().replace("-", "").take(12)
         val stdoutBoundary = "__SU_STDOUT_${uuid}__"
         val stderrBoundary = "__SU_STDERR_${uuid}__"
@@ -263,17 +271,12 @@ class ShellExecutor private constructor() {
                 val (stdoutOk, stdoutLines) = stdoutDeferred.await()
                 val (stderrOk, stderrLines) = stderrDeferred.await()
                 val exitCodeLine = stdoutLines.lastOrNull { it.startsWith(exitCodeBoundary) }
-                val exitCode = exitCodeLine
-                    ?.removePrefix(exitCodeBoundary)
-                    ?.trim()
-                    ?.toIntOrNull() ?: -1
-                val stdout = stdoutLines
-                    .filter { !it.startsWith(exitCodeBoundary) }
-                    .joinToString("\n")
-                    .trimEnd('\n')
-                val stderr = stderrLines
-                    .joinToString("\n")
-                    .trimEnd('\n')
+                val exitCode =
+                    exitCodeLine?.removePrefix(exitCodeBoundary)?.trim()?.toIntOrNull() ?: -1
+                val stdout =
+                    stdoutLines.filter { !it.startsWith(exitCodeBoundary) }.joinToString("\n")
+                        .trimEnd('\n')
+                val stderr = stderrLines.joinToString("\n").trimEnd('\n')
 
                 if (!stdoutOk || !stderrOk) {
                     closeResources()
@@ -287,7 +290,6 @@ class ShellExecutor private constructor() {
                 exitCode = -1,
                 stdout = "",
                 stderr = "命令执行超时，后台 Shell 已重置 (>${timeoutMs}ms)",
-                isTimeout = true,
                 error = e
             )
         } catch (e: CancellationException) {
@@ -307,9 +309,8 @@ class ShellExecutor private constructor() {
         @Volatile
         private var instance: ShellExecutor? = null
 
-        fun getInstance(): ShellExecutor =
-            instance ?: synchronized(this) {
-                instance ?: ShellExecutor().also { instance = it }
-            }
+        fun getInstance(): ShellExecutor = instance ?: synchronized(this) {
+            instance ?: ShellExecutor().also { instance = it }
+        }
     }
 }

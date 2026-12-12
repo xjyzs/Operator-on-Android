@@ -1,6 +1,5 @@
 <resources>
     <string name="app_name">Operator</string>
-    <string name="title_activity_input_dialog">InputDialogActivity</string>
     <string name="title_activity_dialog">DialogActivity</string>
     <string name="title_activity_config">ConfigActivity</string>
     <string name="title_activity_welcome">WelcomeActivity</string>
@@ -32,21 +31,14 @@
     <string name="ai_answering">AI 正在执行中</string>
     <string name="accessibility_permission_request">%s 申请获取无障碍权限</string>
     <string name="accessibility_permission_text">允许后，AI 才能获取详细屏幕布局信息。\n如果按钮为灰色，请前往本应用的详情设置，点击右上角相应菜单来解除限制。</string>
-    <string name="clear_history_title">清空历史记录</string>
-    <string name="clear_history_text">清空后，历史记录将不可恢复，确认要清空吗?</string>
-    <string name="clear_tokens_title">清空 Tokens 记录</string>
-    <string name="clear_tokens_text">清空后，记录将不可恢复，确认要清空吗?</string>
     <string name="control_section">控制</string>
     <string name="virtual_screen">虚拟屏</string>
     <string name="view_virtual_screen">查看虚拟屏</string>
     <string name="launch_app">启动应用</string>
     <string name="input_method_section">输入法</string>
-    <string name="clear_current_session">清空当前会话</string>
     <string name="tokens_label">Tokens</string>
-    <string name="completion_label">生成</string>
     <string name="output_label">输出</string>
     <string name="input_label">输入</string>
-    <string name="image_label">图片</string>
     <string name="cache_hit_label">缓存命中</string>
     <string name="context_length_label">上下文长度</string>
     <string name="output_speed_label">输出速度</string>
@@ -54,7 +46,6 @@
     <string name="model_label">模型</string>
     <string name="select_model">选择模型</string>
     <string name="no_matching_models">没有匹配的模型</string>
-    <string name="history_section">历史记录</string>
     <string name="remote_management">远程管理</string>
     <string name="access_url_title">访问地址</string>
     <string name="screen_layout_length">屏幕布局 长度%d</string>
@@ -95,7 +86,6 @@
     <string name="no_models_fetched">未拉取到模型</string>
     <string name="select_models_to_add">选择要添加的模型</string>
     <string name="search_models_hint">搜索模型</string>
-    <string name="already_added">已添加</string>
     <string name="add_selected_count">添加 (%d)</string>
     <string name="add_model">新增模型</string>
     <string name="edit_model">编辑模型</string>
@@ -126,7 +116,6 @@
     <string name="start_using">开始使用 </string>
     
     <!-- FloatingWindowService -->
-    <string name="app_list_permission_warning">未授予读取应用列表权限，可能无法启动或识别所有应用</string>
     <string name="system_browser">系统浏览器</string>
     <string name="browser">浏览器</string>
     <string name="executing">执行中</string>

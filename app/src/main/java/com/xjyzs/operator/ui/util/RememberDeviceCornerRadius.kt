@@ -1,4 +1,4 @@
-package com.xjyzs.filetransfer.ui.util
+package com.xjyzs.operator.ui.util
 
 import android.os.Build
 import android.view.RoundedCorner

@@ -591,7 +591,7 @@ Today: ${LocalDate.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd (EEE)", 
             val nm = ctx.getSystemService(NOTIFICATION_SERVICE) as NotificationManager
             nm.notify(
                 System.currentTimeMillis().toInt(),
-                NotificationCompat.Builder(ctx, "finish")
+                NotificationCompat.Builder(ctx, NotificationUtils.CHANNEL_FINISH)
                     .setContentTitle(ctx.getString(R.string.task_completed_title))
                     .setContentText(message).setSmallIcon(R.drawable.icon).build()
             )

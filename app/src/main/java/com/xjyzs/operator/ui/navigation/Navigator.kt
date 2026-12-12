@@ -1,4 +1,4 @@
-package com.xjyzs.filetransfer.ui.navigation
+package com.xjyzs.operator.ui.navigation
 
 import android.util.Log
 import androidx.compose.runtime.Composable

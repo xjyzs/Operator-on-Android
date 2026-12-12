@@ -29,6 +29,7 @@ fun OverlayMessageItem(
             onSwitchBranch = onSwitchBranch?.let { fn -> { delta -> fn(msg.id, delta) } },
             vibrator = vibrator
         )
+
         Role.ASSISTANT -> Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             if (msg.reasoningContent?.isNotBlank()
                     ?: false

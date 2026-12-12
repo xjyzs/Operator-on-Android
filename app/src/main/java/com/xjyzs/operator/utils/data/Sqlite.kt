@@ -29,9 +29,7 @@ sealed interface ImageMarker {
 
 @Immutable
 data class InlineImageItem(
-    val dataUrl: String,
-    val marker: ImageMarker? = null,
-    val drawRuler: Boolean = false
+    val dataUrl: String, val marker: ImageMarker? = null, val drawRuler: Boolean = false
 )
 
 @Immutable
@@ -169,8 +167,7 @@ data class MessageTokens(
 )
 
 @Entity(
-    tableName = "tokens",
-    indices = [Index(value = ["sessionId"])]
+    tableName = "tokens", indices = [Index(value = ["sessionId"])]
 )
 data class TokensEntity(
     @PrimaryKey val messageId: Long,
@@ -227,9 +224,7 @@ interface TokensDao {
 }
 
 @Database(
-    entities = [MessageEntity::class, TokensEntity::class],
-    version = 4,
-    exportSchema = false
+    entities = [MessageEntity::class, TokensEntity::class], version = 4, exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
     abstract fun messageDao(): MessageDao

@@ -29,9 +29,7 @@ import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
 
 data class AppInfo(
-    val name: String,
-    val packageName: String,
-    val resolveInfo: ResolveInfo? = null
+    val name: String, val packageName: String, val resolveInfo: ResolveInfo? = null
 )
 
 private val appsLoadMutex = Mutex()
@@ -67,10 +65,7 @@ fun ensurePackageMonitorRegistered(context: Context) {
     }
     runCatching {
         ContextCompat.registerReceiver(
-            appContext,
-            receiver,
-            filter,
-            ContextCompat.RECEIVER_EXPORTED
+            appContext, receiver, filter, ContextCompat.RECEIVER_EXPORTED
         )
     }.onFailure {
         packageMonitorRegistered.set(false)
