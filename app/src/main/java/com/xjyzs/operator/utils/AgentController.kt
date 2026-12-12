@@ -161,8 +161,35 @@ Today: ${LocalDate.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd (EEE)", 
         ruler: Boolean = false,
         waitForStable: Boolean = true
     ) {
-        val userText = if (text.isNotEmpty()) "<user_task>\n$text\n</user_task>\n" else ""
-        val id = ChatRepository.append(ChatMessage(role = Role.USER, text = userText)).id
+        val last = ChatRepository.messages.value.lastOrNull()
+        val mergeId = last?.takeIf {
+            text.isNotEmpty() && it.role == Role.USER && "</user_task>" in it.text
+        }?.id
+        if (mergeId == null) {
+            val userText = if (text.isNotEmpty()) "<user_task>\n$text\n</user_task>\n" else ""
+            val id = ChatRepository.append(ChatMessage(role = Role.USER, text = userText)).id
+            val captured = captureScreenObservation(
+                usesVirtualDisplay = sessionUsesVirtualDisplay,
+                uiMode = uiMode,
+                returnScreenshot = returnScreenshot,
+                ruler = ruler,
+                waitForStable = waitForStable
+            )
+            ChatRepository.update(id, persist = true) {
+                it.copy(
+                    text = userText + captured.uiText,
+                    inlineImages = listOfNotNull(captured.image),
+                    accessibilityReadable = captured.accessibilityReadable
+                )
+            }
+            return
+        }
+        ChatRepository.update(mergeId, persist = true) {
+            val head = it.text.substringBefore("</user_task>")
+            it.copy(
+                text = "$head$text\n</user_task>\n" + it.text.substringAfter("</user_task>\n", "")
+            )
+        }
         val captured = captureScreenObservation(
             usesVirtualDisplay = sessionUsesVirtualDisplay,
             uiMode = uiMode,
@@ -170,9 +197,10 @@ Today: ${LocalDate.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd (EEE)", 
             ruler = ruler,
             waitForStable = waitForStable
         )
-        ChatRepository.update(id, persist = true) {
+        ChatRepository.update(mergeId, persist = true) {
+            val head = it.text.substringBefore("</user_task>") + "</user_task>\n"
             it.copy(
-                text = userText + captured.uiText,
+                text = head + captured.uiText,
                 inlineImages = listOfNotNull(captured.image),
                 accessibilityReadable = captured.accessibilityReadable
             )
