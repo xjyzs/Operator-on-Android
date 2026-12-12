@@ -251,7 +251,10 @@ class UiActionSession(
     private val capturedScreenshots = mutableListOf<InlineImageItem>()
     private val executedActions = mutableListOf<String>()
     private val consoleLogs = mutableListOf<String>()
+    private val observeLogs = mutableListOf<ObserveLog>()
     private var returnValue: String? = null
+
+    private data class ObserveLog(val note: String, val uiText: String, val hasImage: Boolean)
 
     fun appendLog(msg: String) {
         if (msg.isNotEmpty()) consoleLogs += msg
@@ -471,7 +474,10 @@ class UiActionSession(
         settledAfterAction = false
         if (obs.screenshot != null) capturedScreenshots += obs.screenshot
         val note = formatObservationToolNote(obs.uiText, obs.screenshot != null)
-        if (note.isNotEmpty()) consoleLogs += note
+        if (note.isNotEmpty()) {
+            consoleLogs += note
+            observeLogs += ObserveLog(note, obs.uiText, obs.screenshot != null)
+        }
         return obs
     }
 
@@ -482,10 +488,22 @@ class UiActionSession(
             observeCalled = observeCalled,
             screenshots = capturedScreenshots.toList(),
             actions = executedActions.toList(),
-            logs = consoleLogs.toList(),
+            logs = logsForModel(),
             returnValue = returnValue,
             error = null
         )
+    }
+
+    private fun logsForModel(): List<String> {
+        val rv = returnValue
+        if (rv == null || observeLogs.isEmpty()) return consoleLogs.toList()
+        val dedup = observeLogs.filter { it.uiText == rv }
+        if (dedup.isEmpty()) return consoleLogs.toList()
+        val dedupByNote = dedup.associateBy { it.note }
+        return consoleLogs.mapNotNull { entry ->
+            val d = dedupByNote[entry] ?: return@mapNotNull entry
+            if (d.hasImage) SCREENSHOT_REDIRECTED_NOTE else null
+        }
     }
 
     suspend fun finishOnError(errorMessage: String): JsExecutionOutcome = readLocked {
@@ -1276,11 +1294,14 @@ private fun parseSwipeDuration(arg: Any?): Long? {
     return ms
 }
 
+internal const val SCREENSHOT_REDIRECTED_NOTE =
+    "[The returned screenshot was redirected into the user message]"
+
 internal fun formatObservationToolNote(uiText: String, hasImage: Boolean): String = buildString {
     if (uiText.isNotEmpty()) append(uiText)
     if (hasImage) {
         if (isNotEmpty()) append('\n')
-        append("[The returned screenshot was redirected into the user message]")
+        append(SCREENSHOT_REDIRECTED_NOTE)
     }
 }
 
