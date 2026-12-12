@@ -11,6 +11,7 @@ import com.xjyzs.operator.remote.InputControlClient
 import com.xjyzs.operator.remote.RemoteServiceLauncher
 import com.xjyzs.operator.utils.data.DisplayMetricsStore
 import kotlin.math.PI
+import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.random.Random
@@ -148,51 +149,100 @@ object InputControlUtils {
         startX: Int, startY: Int, endX: Int, endY: Int, displayId: Int, durationMs: Long = 450L
     ) {
         val random = Random.Default
-        val midX = (startX + endX) / 2.0
-        val midY = (startY + endY) / 2.0
         val dx = (endX - startX).toDouble()
         val dy = (endY - startY).toDouble()
-        val perpX = -dy * (random.nextDouble(0.05, 0.15) * if (random.nextBoolean()) 1 else -1)
-        val perpY = dx * (random.nextDouble(0.05, 0.15) * if (random.nextBoolean()) 1 else -1)
-        val ctrl1X = midX * 0.4 + startX * 0.6 + perpX
-        val ctrl1Y = midY * 0.4 + startY * 0.6 + perpY
-        val ctrl2X = midX * 0.4 + endX * 0.6 + perpX * 0.5
-        val ctrl2Y = midY * 0.4 + endY * 0.6 + perpY * 0.5
-        val steps = (durationMs / 16).toInt().coerceIn(20, 200)
+        val targetX = endX.toDouble()
+        val targetY = endY.toDouble()
+
+        // 统一弯曲方向，控制点前密后疏
+        val arcSign = if (random.nextBoolean()) 1.0 else -1.0
+        val bend = random.nextDouble(0.04, 0.12) * arcSign
+        val perpX = -dy * bend
+        val perpY = dx * bend
+
+        val ctrl1X = startX + dx * random.nextDouble(0.22, 0.32) + perpX
+        val ctrl1Y = startY + dy * random.nextDouble(0.22, 0.32) + perpY
+        val ctrl2X = startX + dx * random.nextDouble(0.72, 0.85) + perpX * 0.35
+        val ctrl2Y = startY + dy * random.nextDouble(0.72, 0.85) + perpY * 0.35
+
+        // 前段快速滑动，减速逼近，末段在精确终点附近停留并收敛
+        val safeDuration = durationMs.coerceAtLeast(120L)
+        val dwellRatio = random.nextDouble(0.18, 0.24)
+        val dwellDurationMs = (safeDuration * dwellRatio).toLong().coerceIn(50L, 180L)
+        val moveDurationMs = (safeDuration - dwellDurationMs).coerceAtLeast(60L)
+
+        // 非对称速度曲线参数
+        val peakTime = random.nextDouble(0.18, 0.26)
+        val decelPower = random.nextDouble(2.8, 3.6)
+
+        // 微颤参数
+        val freq1 = random.nextDouble(6.5, 10.5) * 2.0 * PI
+        val freq2 = random.nextDouble(12.0, 17.0) * 2.0 * PI
+        val phaseX1 = random.nextDouble(0.0, 2.0 * PI)
+        val phaseX2 = random.nextDouble(0.0, 2.0 * PI)
+        val phaseY1 = random.nextDouble(0.0, 2.0 * PI)
+        val phaseY2 = random.nextDouble(0.0, 2.0 * PI)
+        val dwellAmp = random.nextDouble(0.5, 1.6) // 停留初期的晃动幅度
+
+        val baseIntervalMs = random.nextLong(9L, 13L)
+        val startTime = System.currentTimeMillis()
+
         var lastX = startX
         var lastY = startY
-        val startTime = System.currentTimeMillis()
-        for (i in 0..steps) {
-            val rawT = i.toDouble() / steps
-            val t = easeInOutHuman(rawT, random)
-            val bx = cubicBezier(t, startX.toDouble(), ctrl1X, ctrl2X, endX.toDouble())
-            val by = cubicBezier(t, startY.toDouble(), ctrl1Y, ctrl2Y, endY.toDouble())
-            val jitterScale = sin(rawT * PI) * 1.5
-            val jitterX =
-                if (jitterScale > 1e-5) random.nextDouble(-jitterScale, jitterScale) else 0.0
-            val jitterY =
-                if (jitterScale > 1e-5) random.nextDouble(-jitterScale, jitterScale) else 0.0
-            val jx = (bx + jitterX).roundToInt()
-            val jy = (by + jitterY).roundToInt()
-            if (i == 0) {
-                downSync(jx, jy, displayId)
-            } else {
-                if (jx != lastX || jy != lastY) {
-                    moveSync(jx, jy, displayId)
+        downSync(lastX, lastY, displayId)
+
+        while (true) {
+            val elapsed = System.currentTimeMillis() - startTime
+            if (elapsed >= safeDuration) break
+
+            val elapsedSec = elapsed / 1000.0
+            val rawT = (elapsed.toDouble() / moveDurationMs).coerceIn(0.0, 1.0)
+
+            val progress = easeFastOutSlowIn(rawT, peakTime, decelPower)
+            val bx = cubicBezier(progress, startX.toDouble(), ctrl1X, ctrl2X, targetX)
+            val by = cubicBezier(progress, startY.toDouble(), ctrl1Y, ctrl2Y, targetY)
+            val wobbleEnvelope = when {
+                rawT < 0.7 -> 0.4 * sin((rawT / 0.7) * PI)
+                elapsed < moveDurationMs -> {
+                    val blend = (rawT - 0.7) / 0.3
+                    0.4 * (1.0 - blend) + dwellAmp * blend
+                }
+
+                else -> {
+                    val dwellT =
+                        ((elapsed - moveDurationMs).toDouble() / dwellDurationMs).coerceIn(0.0, 1.0)
+                    if (dwellT < 0.6) {
+                        dwellAmp
+                    } else {
+                        val settleT = (dwellT - 0.6) / 0.4
+                        dwellAmp * (1.0 - settleT) * (1.0 - settleT)
+                    }
                 }
             }
-            lastX = jx
-            lastY = jy
 
-            if (i < steps) {
-                val elapsed = System.currentTimeMillis() - startTime
-                val targetTime = (durationMs * (i + 1).toDouble() / steps).toLong()
-                val sleepMs = targetTime - elapsed
-                if (sleepMs > 0) Thread.sleep(sleepMs)
+            val wobbleX =
+                (0.65 * sin(elapsedSec * freq1 + phaseX1) + 0.35 * sin(elapsedSec * freq2 + phaseX2)) * wobbleEnvelope
+            val wobbleY =
+                (0.65 * sin(elapsedSec * freq1 + phaseY1) + 0.35 * sin(elapsedSec * freq2 + phaseY2)) * wobbleEnvelope
+
+            val curX = (bx + wobbleX).roundToInt()
+            val curY = (by + wobbleY).roundToInt()
+
+            if (curX != lastX || curY != lastY) {
+                moveSync(curX, curY, displayId)
+                lastX = curX
+                lastY = curY
+            }
+
+            val jitterSleep = (baseIntervalMs + random.nextLong(-2L, 3L)).coerceAtLeast(4L)
+            val remaining = safeDuration - (System.currentTimeMillis() - startTime)
+            if (remaining > 0) {
+                Thread.sleep(minOf(jitterSleep, remaining))
             }
         }
-
-        // 确保最后落点精确
+        if (lastX != endX || lastY != endY) {
+            moveSync(endX, endY, displayId)
+        }
         upSync(endX, endY, displayId)
     }
 
@@ -239,13 +289,17 @@ object InputControlUtils {
         return mt * mt * mt * p0 + 3 * mt * mt * t * p1 + 3 * mt * t * t * p2 + t * t * t * p3
     }
 
-    /**
-     * 模拟人类手速曲线
-     */
-    fun easeInOutHuman(t: Double, random: Random): Double {
-        val base = t * t * (3.0 - 2.0 * t)
-        val noise = random.nextDouble(-0.012, 0.012) * sin(t * PI)
-        return (base + noise).coerceIn(0.0, 1.0)
+    private fun easeFastOutSlowIn(t: Double, peakTime: Double, decelPower: Double): Double {
+        if (t <= 0.0) return 0.0
+        if (t >= 1.0) return 1.0
+        val s0 = (decelPower * peakTime) / (2.0 + (decelPower - 2.0) * peakTime)
+        return if (t <= peakTime) {
+            val u = t / peakTime
+            s0 * u * u
+        } else {
+            val u = (1.0 - t) / (1.0 - peakTime)
+            1.0 - (1.0 - s0) * u.pow(decelPower)
+        }
     }
 
     fun moveAppToDisplay(packageName: String, displayId: Int) {

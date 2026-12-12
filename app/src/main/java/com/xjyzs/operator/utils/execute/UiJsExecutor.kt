@@ -165,21 +165,21 @@ class DeviceUiActionDriver(
         return AgentController.uiTreeTracker.findTargetIds(query, exact)
     }
 
-    override suspend fun tap(x: Float, y: Float) = tap(ctx, x, y, displayId)
+    override suspend fun tap(x: Float, y: Float) = tap(x, y, displayId)
     override suspend fun longPress(x: Float, y: Float, holdSec: Float) =
-        longPress(ctx, x, y, holdSec, displayId)
+        longPress(x, y, holdSec, displayId)
 
     override suspend fun swipe(
         x1: Float, y1: Float, x2: Float, y2: Float, overrideDurationMs: Long?
-    ) = swipe(ctx, x1, y1, x2, y2, displayId, overrideDurationMs)
+    ) = swipe(x1, y1, x2, y2, displayId, overrideDurationMs)
 
     override suspend fun swipeUntil(
         x1: Float, y1: Float, x2: Float, y2: Float, keyword: String, maxSwipes: Int
-    ): Boolean = swipeUntil(ctx, x1, y1, x2, y2, keyword, maxSwipes, displayId)
+    ): Boolean = swipeUntil(x1, y1, x2, y2, keyword, maxSwipes, displayId)
 
     override suspend fun swipeToEdge(
         x1: Float, y1: Float, x2: Float, y2: Float, maxSwipes: Int
-    ): Boolean = swipeToEdge(ctx, x1, y1, x2, y2, maxSwipes, displayId)
+    ): Boolean = swipeToEdge(x1, y1, x2, y2, maxSwipes, displayId)
 
     override suspend fun type(text: String, clear: Boolean) {
         NotificationUtils.update(ctx, title = ctx.getString(R.string.notification_type, text))

@@ -211,7 +211,7 @@ private suspend fun performSwipe(
     val ry2 = toRealY(pos2.y)
     val finalDurationMs = durationMs ?: run {
         val distSq = (rx1 - rx2) * (rx1 - rx2) + (ry1 - ry2) * (ry1 - ry2)
-        max(1000f, min(distSq / 1000f, 2000f)).toLong()
+        max(800f, min(distSq / 2000f, 1600f)).toLong()
     }
     runScreenTouchAction(displayId = displayId, mainScreenAction = {
         ShellExecutor.getInstance().execute("input swipe $rx1 $ry1 $rx2 $ry2 $finalDurationMs")
@@ -222,12 +222,12 @@ private suspend fun performSwipe(
     })
 }
 
-suspend fun tap(context: Context, x: Float, y: Float, displayId: Int? = null) {
+suspend fun tap(x: Float, y: Float, displayId: Int? = null) {
     performTap(x, y, displayId, fn = "tap")
 }
 
 suspend fun longPress(
-    context: Context, x: Float, y: Float, seconds: Float, displayId: Int? = null
+    x: Float, y: Float, seconds: Float, displayId: Int? = null
 ) {
     performTap(
         x = x,
@@ -239,13 +239,7 @@ suspend fun longPress(
 }
 
 suspend fun swipe(
-    context: Context,
-    x1: Float,
-    y1: Float,
-    x2: Float,
-    y2: Float,
-    displayId: Int? = null,
-    durationMs: Long? = null
+    x1: Float, y1: Float, x2: Float, y2: Float, displayId: Int? = null, durationMs: Long? = null
 ) {
     val pos1 = repairXY(x1, y1, "swipe")
     val pos2 = repairXY(x2, y2, "swipe")
@@ -299,7 +293,6 @@ private suspend fun captureReadableScreenText(
 }
 
 suspend fun swipeUntil(
-    context: Context,
     x1: Float,
     y1: Float,
     x2: Float,
@@ -383,13 +376,7 @@ internal suspend fun swipeToEdgeInternal(
 }
 
 suspend fun swipeToEdge(
-    context: Context,
-    x1: Float,
-    y1: Float,
-    x2: Float,
-    y2: Float,
-    maxSwipes: Int = 20,
-    displayId: Int? = null
+    x1: Float, y1: Float, x2: Float, y2: Float, maxSwipes: Int = 20, displayId: Int? = null
 ): Boolean {
     val pos1 = repairXY(x1, y1, "swipeToEdge")
     val pos2 = repairXY(x2, y2, "swipeToEdge")
