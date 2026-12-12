@@ -120,8 +120,17 @@ interface MessageDao {
     @Query("SELECT DISTINCT sessionId FROM messages ORDER BY sessionId DESC")
     suspend fun allSessionIds(): List<Long>
 
+    /** 每个会话活跃分支的首条用户消息 */
     @Query(
-        "SELECT m.sessionId, m.text FROM messages m " + "INNER JOIN (SELECT sessionId, MIN(id) AS minId FROM messages WHERE role = 'USER' GROUP BY sessionId) f " + "ON m.sessionId = f.sessionId AND m.id = f.minId"
+        "WITH RECURSIVE chain AS (" +
+                "SELECT m.sessionId AS sessionId, m.parentId AS parentId, m.text AS text, m.role AS role " +
+                "FROM messages m " +
+                "WHERE m.id = (SELECT MAX(id) FROM messages WHERE sessionId = m.sessionId) " +
+                "UNION ALL " +
+                "SELECT c.sessionId, m.parentId, m.text, m.role " +
+                "FROM chain c INNER JOIN messages m ON m.id = c.parentId" +
+                ") " +
+                "SELECT sessionId, text FROM chain WHERE parentId = 0 AND role = 'USER'"
     )
     suspend fun allSessionFirstUserMessages(): List<SessionFirstMessage>
 

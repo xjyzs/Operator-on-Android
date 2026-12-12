@@ -466,7 +466,12 @@ object ChatRepository {
 
     suspend fun getAllSessionFirstUserMessages(): Map<Long, String> {
         ready.await()
-        return dao.allSessionFirstUserMessages().associate { it.sessionId to it.text }
+        return repoMutex.withLock {
+            val map = dao.allSessionFirstUserMessages()
+                .associateTo(mutableMapOf()) { it.sessionId to it.text }
+            _messages.value.firstOrNull { it.role == Role.USER }?.let { map[sessionId] = it.text }
+            map
+        }
     }
 
     private fun saveSessionId(sid: Long) {

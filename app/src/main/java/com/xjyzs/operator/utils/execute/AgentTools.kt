@@ -19,10 +19,24 @@ object AgentTools {
     val all = listOf(
         fn(
             name = "ui_js", desc = """
-                    Run async JavaScript to control the Android UI. End the script when you need to see a new screen.
+                    Run async JavaScript to control Android UI and process data. The `return` value is sent back as tool output.
+                    All top-level variables and functions persist across calls—reuse them directly without redefining.
                     If `ui.observe()` is not called, `<ui>` and a screenshot are automatically provided in the next user message after execution.
                     Calling `ui.observe(opts?)` immediately captures the current screen.
-                    Example: `await ui.tap([750, 675]); await ui.wait(2);`
+                    Example: 
+                    ```js
+                    // Call 1: define state & helpers, batch actions
+                    var items = [];
+                    function addPrice(s) { items.push(parseFloat(s.replace(/[^\d.]/g, "")) || 0); }
+                    for (const id of await ui.getIdsByText("$")) {
+                      await ui.tapNode(id);
+                      addPrice(await ui.observe({ ui: "diff", screenshot: false }));
+                    }
+                    return items.length;
+                    // Call 2: reuse existing functions & variables directly
+                    addPrice(await ui.observe({ ui: "diff", screenshot: false }));
+                    return { count: items.length, total: items.reduce((a, b) => a + b, 0) };
+                    ```
                     ```typescript
                     type Vec2 = [x: number, y: number]; // normalized 0~999
                     type KeyInput = "enter" | "back" | string | number; // key name, Android keycode, or combo like "ctrl+c"
@@ -32,8 +46,8 @@ object AgentTools {
                       screenshot?: boolean;
                       ruler?: boolean; // draw grid on screenshot to help locating, default false
                     };
-                    // Invalid arguments, missing node/app, or non-accessible screens throw an Error
-                    // Only `getIdByText` (null), `getIdsByText` ([]), `swipeUntil` (false), `swipeToEdge` (false), and `wait(..., untilText)` (false) return a miss value without throwing.
+                    // Node/text APIs (`getIdByText`, `getIdsByText`, `tapNode`, `swipeUntil`, `wait(..., untilText)`) query `<ui>` only (not OCR).
+                    // Miss returns: getIdByText->null, getIdsByText->[], swipeUntil/swipeToEdge/wait(...,untilText)->false. Others throw Error.
                     declare const ui: {
                       getIdByText(text: string, exact?: boolean): Promise<number | null>;
                       getIdsByText(text: string, exact?: boolean): Promise<number[]>;

@@ -102,7 +102,8 @@ object AgentController {
 - States: sel=selected, ✓/☐=checked/unchecked, off=disabled, out=offscreen, hidden=covered
 - scroll↓↑←→: more content in direction (swipe up to see below); views without it may still scroll
 - Pink crosshair/arrow = last action
-
+- <ui> is an accessibility tree and may be partial or empty; screenshot is the visual truth
+- Only the latest screenshot is retained in context; explicitly record any visual details you'll need later
 Rules:
 - use `ui_js` to control the device
 - Virtual screen (no home/multitasking): use launch to switch apps

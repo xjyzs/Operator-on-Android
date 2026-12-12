@@ -59,13 +59,12 @@ Example: `await ui.tap([750, 675]); await ui.wait(2);`
 type Vec2 = [x: number, y: number]; // normalized 0~999
 type KeyInput = "enter" | "back" | string | number; // key name, Android keycode, or combo like "ctrl+c"
 type ObserveOpts = {
-  /** auto(default): diff(+/-/~) on small change, full on big change. If you want to poll, pass "full" */
+  /** auto(default): diff(+/-/~) on small change, full on big change. If you want to poll, pass `full`. Return nothing when passing `none` */
   ui?: "auto" | "diff" | "full" | "none"; 
   screenshot?: boolean;
   ruler?: boolean; // draw grid on screenshot to help locating, default false
 };
-// Invalid arguments, missing node/app, or non-accessible screens throw an Error
-// Only `getIdByText` (null), `getIdsByText` ([]), `swipeUntil` (false), `swipeToEdge` (false), and `wait(..., untilText)` (false) return a miss value without throwing.
+// Miss returns: getIdByText->null, getIdsByText->[], swipeUntil/swipeToEdge/wait(...,untilText)->false. Others throw Error.
 declare const ui: {
   getIdByText(text: string, exact?: boolean): Promise<number | null>;
   getIdsByText(text: string, exact?: boolean): Promise<number[]>;
@@ -81,7 +80,7 @@ declare const ui: {
   openUrl(url: string): Promise<void>;
   getClipboard(): Promise<string>;
   setClipboard(text: string): Promise<void>;
-  wait(seconds: number, untilText?: string): Promise<void>; // wait until the keyword appear in <ui>
+  wait(seconds: number, untilText?: string): Promise<boolean>; // wait until the keyword appear in <ui>
   observe(opts?: ObserveOpts): Promise<string>;
 };
 ```
