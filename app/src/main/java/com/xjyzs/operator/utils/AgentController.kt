@@ -109,6 +109,7 @@ Rules:
 - Virtual screen (no home/multitasking): use launch to switch apps
 - Input: keyboard/cursor may not appear; type directly after clicking field
 - If UI unchanged: scroll, refresh, retry, or adjust coords; never repeat identical clicks
+- After tapping according to the screenshot, check the crosshair's exact position. Try large movement if it is far from the target
 - Browser: prefer system browser unless specified
 Today: ${LocalDate.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd (EEE)", Locale.ENGLISH))}"""
 
@@ -766,7 +767,7 @@ internal suspend fun captureScreenObservation(
     val accessibilityReadable = captured?.accessibilityReadable ?: true
     val toasts = FloatingWindowService.consumeToasts()
     val curImage = base64.takeIf { it.isNotEmpty() }
-    val warning = ActionFeedback.analyze(curImage, marker)
+    val warning = ActionFeedback.analyze(curImage, marker) { screenshot(virtualDisplayId) }
 
     val uiText = formatScreenLayout(
         warning = warning,

@@ -14,6 +14,7 @@ import com.xjyzs.operator.utils.execute.BitmapEditor
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.io.ByteArrayOutputStream
+import kotlin.math.min
 
 interface OverlayController {
     suspend fun <T> withHidden(block: suspend () -> T): T
@@ -141,6 +142,7 @@ internal fun annotateImage(
         }
         val kWidth = bitmap.width / 999f
         val kHeight = bitmap.height / 999f
+        val shortSide = min(bitmap.width, bitmap.height)
         val pxPerDp = DisplayMetricsStore.screenshotPxPerDp()
         val canvas = Canvas(bitmap)
         if (drawRuler) {
@@ -155,11 +157,16 @@ internal fun annotateImage(
                 y1 = marker.y1 * kHeight,
                 x2 = marker.x2 * kWidth,
                 y2 = marker.y2 * kHeight,
-                pxPerDp = pxPerDp
+                pxPerDp = pxPerDp,
+                shortSide = shortSide
             )
 
-            is ImageMarker.Tap -> BitmapEditor.drawTapReticle(
-                canvas = canvas, cx = marker.x * kWidth, cy = marker.y * kHeight, pxPerDp = pxPerDp
+            is ImageMarker.Tap -> BitmapEditor.drawTapCrosshair(
+                canvas = canvas,
+                cx = marker.x * kWidth,
+                cy = marker.y * kHeight,
+                pxPerDp = pxPerDp,
+                shortSide = shortSide
             )
 
             null -> Unit

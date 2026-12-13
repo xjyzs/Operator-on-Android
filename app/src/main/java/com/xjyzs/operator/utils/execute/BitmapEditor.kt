@@ -10,17 +10,20 @@ import kotlin.math.PI
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.hypot
+import kotlin.math.min
 import kotlin.math.sin
 
 object BitmapEditor {
 
-    private const val INNER_COLOR = 0xE6FF007F.toInt()
-    private const val OUTER_COLOR = 0xE6FFFFFF.toInt()
+    private const val INNER_COLOR = 0xFFFF007F.toInt()
+    private const val OUTER_COLOR = 0xFFFFFFFF.toInt()
+    private const val MIN_MARK_RATIO = 0.015f
 
-    fun drawTapReticle(canvas: Canvas, cx: Float, cy: Float, pxPerDp: Float) {
-        val radius = (7.5f * pxPerDp).coerceIn(12f, 16f)
-        val tickLen = radius * 0.45f
-        val innerStroke = (1.3f * pxPerDp).coerceIn(2.2f, 3.0f)
+    fun drawTapCrosshair(canvas: Canvas, cx: Float, cy: Float, pxPerDp: Float, shortSide: Int = 0) {
+        val minRadius = shortSide * MIN_MARK_RATIO
+        val radius = (7.5f * pxPerDp).coerceIn(12f, 16f).coerceAtLeast(minRadius)
+        val tickLen = radius * 0.7f
+        val innerStroke = (1.3f * pxPerDp).coerceIn(2.2f, 3.0f).coerceAtLeast(minRadius * 0.18f)
         val outerStroke = innerStroke + (1.3f * pxPerDp).coerceIn(2.2f, 2.8f)
 
         val path = Path().apply {
@@ -39,12 +42,14 @@ object BitmapEditor {
     }
 
     fun drawSwipeArrow(
-        canvas: Canvas, x1: Float, y1: Float, x2: Float, y2: Float, pxPerDp: Float
+        canvas: Canvas, x1: Float, y1: Float, x2: Float, y2: Float, pxPerDp: Float,
+        shortSide: Int = 0
     ) {
-        val baseRadius = (7.5f * pxPerDp).coerceIn(12f, 16f)
+        val minRadius = shortSide * MIN_MARK_RATIO
+        val baseRadius = (7.5f * pxPerDp).coerceIn(12f, 16f).coerceAtLeast(minRadius)
         val startRadius = baseRadius * 0.55f
         val headLen = baseRadius * 1.0f
-        val innerStroke = (1.3f * pxPerDp).coerceIn(2.2f, 3.0f)
+        val innerStroke = (1.3f * pxPerDp).coerceIn(2.2f, 3.0f).coerceAtLeast(minRadius * 0.18f)
         val outerStroke = innerStroke + (1.3f * pxPerDp).coerceIn(2.2f, 2.8f)
 
         val dx = x2 - x1
@@ -106,9 +111,24 @@ object BitmapEditor {
         val h = height.toFloat()
         val kWidth = w / 999f
         val kHeight = h / 999f
+        val shortSide = min(w, h)
 
-        val gridStroke = (0.9f * pxPerDp).coerceIn(1f, 2.2f)
-        val dashLen = (6f * pxPerDp).coerceIn(6f, 16f)
+        // 尺寸下限按图片短边比例计算，大图（平板）等比放大；下限在常见手机短边 1080 时不超过原值，手机观感不变
+        val minGridStroke = shortSide * 0.0016f
+        val minDashLen = shortSide * 0.01f
+        val minMajorTick = shortSide * 0.016f
+        val minMinorTick = shortSide * 0.008f
+        val minTickInner = shortSide * 0.0018f
+        val minTickOuterExtra = shortSide * 0.0015f
+        val minTextSize = shortSide * 0.018f
+        val minPadX = shortSide * 0.005f
+        val minPadY = shortSide * 0.0025f
+        val minPillRadius = shortSide * 0.005f
+        val minTopTextGap = shortSide * 0.003f
+        val minLeftTextGap = shortSide * 0.005f
+
+        val gridStroke = (0.9f * pxPerDp).coerceIn(1f, 2.2f).coerceAtLeast(minGridStroke)
+        val dashLen = (6f * pxPerDp).coerceIn(6f, 16f).coerceAtLeast(minDashLen)
         val dashEffect = DashPathEffect(floatArrayOf(dashLen, dashLen), 0f)
 
         val gridDarkPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -136,10 +156,11 @@ object BitmapEditor {
         canvas.drawPath(gridPath, gridDarkPaint)
         canvas.drawPath(gridPath, gridLightPaint)
 
-        val majorTickLen = (10f * pxPerDp).coerceIn(14f, 28f)
-        val minorTickLen = (5f * pxPerDp).coerceIn(7f, 14f)
-        val tickInnerStroke = (1.1f * pxPerDp).coerceIn(1.5f, 3f)
-        val tickOuterStroke = tickInnerStroke + (1.0f * pxPerDp).coerceIn(1.5f, 2.5f)
+        val majorTickLen = (10f * pxPerDp).coerceIn(14f, 28f).coerceAtLeast(minMajorTick)
+        val minorTickLen = (5f * pxPerDp).coerceIn(7f, 14f).coerceAtLeast(minMinorTick)
+        val tickInnerStroke = (1.1f * pxPerDp).coerceIn(1.5f, 3f).coerceAtLeast(minTickInner)
+        val tickOuterStroke = tickInnerStroke +
+            (1.0f * pxPerDp).coerceIn(1.5f, 2.5f).coerceAtLeast(minTickOuterExtra)
 
         val tickPath = Path()
         for (coord in 50..950 step 50) {
@@ -169,7 +190,7 @@ object BitmapEditor {
         tickPaint.strokeWidth = tickInnerStroke
         canvas.drawPath(tickPath, tickPaint)
 
-        val textSize = (10f * pxPerDp).coerceIn(18f, 32f)
+        val textSize = (10f * pxPerDp).coerceIn(18f, 32f).coerceAtLeast(minTextSize)
         val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = RULER_COLOR
             this.textSize = textSize
@@ -180,15 +201,16 @@ object BitmapEditor {
             style = Paint.Style.FILL
             color = RULER_BG_COLOR
         }
-        val padX = (3f * pxPerDp).coerceIn(4f, 8f)
-        val padY = (1.5f * pxPerDp).coerceIn(2f, 5f)
+        val padX = (3f * pxPerDp).coerceIn(4f, 8f).coerceAtLeast(minPadX)
+        val padY = (1.5f * pxPerDp).coerceIn(2f, 5f).coerceAtLeast(minPadY)
         val fm = textPaint.fontMetrics
         val textHeight = fm.descent - fm.ascent
-        val pillRadius = (3f * pxPerDp).coerceIn(3f, 7f)
+        val pillRadius = (3f * pxPerDp).coerceIn(3f, 7f).coerceAtLeast(minPillRadius)
 
         // 顶部 X 轴刻度文字 (100..900)
         textPaint.textAlign = Paint.Align.CENTER
-        val topTextTop = majorTickLen + (2f * pxPerDp).coerceIn(2f, 6f)
+        val topTextTop = majorTickLen +
+            (2f * pxPerDp).coerceIn(2f, 6f).coerceAtLeast(minTopTextGap)
         val topBaseline = topTextTop - fm.ascent
         for (coord in 100..900 step 100) {
             val label = coord.toString()
@@ -206,7 +228,8 @@ object BitmapEditor {
 
         // 左侧 Y 轴刻度文字 (100..900)
         textPaint.textAlign = Paint.Align.LEFT
-        val leftTextX = majorTickLen + (3f * pxPerDp).coerceIn(3f, 8f)
+        val leftTextX = majorTickLen +
+            (3f * pxPerDp).coerceIn(3f, 8f).coerceAtLeast(minLeftTextGap)
         for (coord in 100..900 step 100) {
             val label = coord.toString()
             val cy = coord * kHeight

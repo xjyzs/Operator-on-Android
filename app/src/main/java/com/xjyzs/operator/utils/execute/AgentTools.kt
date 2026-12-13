@@ -53,7 +53,7 @@ object AgentTools {
                       getIdsByText(text: string, exact?: boolean): Promise<number[]>;
                       tapNode(id: number, opts?: { count?: number; holdSec?: number; expect?: string }): Promise<void>; // if expect is set, throws if current node text !== expect
                       tap(pos: Vec2, opts?: { count?: number; holdSec?: number }): Promise<void>;
-                      swipe(from: Vec2, to: Vec2, overrideDurationMs?: number): Promise<void>; // omit for auto
+                      swipe(from: Vec2, to: Vec2, overrideDurationMs?: number): Promise<void>; // The agent calculates the best overrideDurationMs. Do not pass it if unnecessary
                       swipeUntil(from: Vec2, to: Vec2, text: string, maxSwipes?: number): Promise<boolean>;
                       swipeToEdge(from: Vec2, to: Vec2, maxSwipes?: number): Promise<boolean>; // default maxSwipes = 20
                       type(text: string, clear?: boolean): Promise<void>; // clear defaults to true (clears field before typing)

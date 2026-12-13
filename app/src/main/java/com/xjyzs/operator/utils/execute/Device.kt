@@ -33,7 +33,7 @@ import kotlin.time.Duration.Companion.milliseconds
 const val MIN_DELAY_TIME_MILLISECOND = 1500 // 内置的通用最小等待时间
 const val SHORT_DELAY_TIME_MILLISECOND = 500 // 内置的短等待时间
 
-const val MESSAGE_USING_LAUNCH = "Use launch() to launch apps"
+const val MESSAGE_USING_LAUNCH = "Use ui.launch() to launch apps"
 private const val MIN_POLL_INTERVAL_MS = 250L
 private const val MAX_POLL_INTERVAL_MS = 1200L
 private const val UNREADABLE_RETRY_COUNT = 3

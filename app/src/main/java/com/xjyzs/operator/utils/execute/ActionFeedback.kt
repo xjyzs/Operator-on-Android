@@ -6,16 +6,23 @@ import androidx.core.graphics.scale
 import com.xjyzs.operator.utils.data.DisplayMetricsStore
 import com.xjyzs.operator.utils.data.ImageMarker
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import kotlin.time.Duration.Companion.milliseconds
 
 internal class Thumb(val w: Int, val h: Int, val rgb: IntArray, val g: IntArray)
 
+private class Region(val cnt: Int, val box: IntArray) // box: l,t,r,b，0-999
+
 private class FrameDiff(
-    val changed: Int, val total: Int, val box: IntArray? // l,t,r,b，0-999
+    val changed: Int, // 有效变化块数
+    val total: Int, val regions: List<Region> // 按块数降序
 )
+
+private class BlockMask(val bw: Int, val bh: Int, val m: BooleanArray)
 
 private const val THUMB_PX_PER_DP = 0.4f
 private const val THUMB_MIN_W = 64
@@ -26,12 +33,27 @@ private const val BLK_MIN = 3 // 一块里至少 3 个像素变化才算该块�
 private const val NOISE_BLOCKS = 2   // 固定块数噪声阈值
 private const val TAP_REPEAT = 40 // 判定相近位置的距离
 
+private const val MERGE_GAP = 1 // 相距 <=1 块的变化合并为同一区域
+private const val MAX_REPORT_REGIONS = 3
+private const val TINY_SIDE_DP = 24f       // 微小变化阈值：相当于 24x24dp 区域的物理边长
+private const val TINY_BLOCKS_FALLBACK = 12 // 屏幕信息不可用时的兜底块数
+private const val EXTRA_SHOT_DELAY_MS = 500L // 补截图前的等待时间
+
 internal fun calcThumbWidth(origW: Int, dpi: Int): Int {
     val screenshotPxPerDp = DisplayMetricsStore.screenshotPxPerDp(dpi)
     val widthDp = origW / screenshotPxPerDp
     val minW = minOf(THUMB_MIN_W, origW)
     val maxW = minOf(THUMB_MAX_W, origW)
     return (widthDp * THUMB_PX_PER_DP).roundToInt().coerceIn(minW, maxW)
+}
+
+private fun tinyBlockCount(thumbW: Int): Int {
+    val dpi = DisplayMetricsStore.densityDpi.takeIf { it > 0 } ?: 480
+    val screenW = DisplayMetricsStore.width
+    if (screenW <= 0 || thumbW <= 0) return TINY_BLOCKS_FALLBACK
+    val pxPerDp = thumbW * dpi.toFloat() / (160f * screenW) // 缩略图每 dp 像素数
+    val side = TINY_SIDE_DP * pxPerDp / BLK // 阈值边长换算成块
+    return (side * side).roundToInt().coerceIn(6, 48)
 }
 
 object ActionFeedback {
@@ -55,12 +77,15 @@ object ActionFeedback {
         if (before == null) return true
         if (afterDataUrl.isNullOrEmpty()) return false
         val after = decodeThumb(afterDataUrl) ?: return false
-        val d = diff(before, after) ?: return true
-        return d.changed > NOISE_BLOCKS
+        val bm = blockMask(before, after) ?: return true
+        return summarize(bm, before.w, before.h).changed > 0
     }
 
+    /**
+     * @param retake 微小变化时的补截图函数
+     */
     suspend fun analyze(
-        curDataUrl: String?, marker: ImageMarker?
+        curDataUrl: String?, marker: ImageMarker?, retake: (suspend () -> String?)? = null
     ): String = withContext(Dispatchers.Default) {
         if (curDataUrl == null) {
             prevThumb = null
@@ -70,23 +95,41 @@ object ActionFeedback {
         val p = prevThumb
         prevThumb = cur
         if (p == null || cur == null || marker == null) return@withContext ""
-        analyzeThumbs(p, cur, marker)
+
+        // 点击且变化微小时，等待后补截一张，两张 after 一致说明是真实变化
+        var stable: Boolean? = null
+        if (retake != null && marker is ImageMarker.Tap) {
+            val bm = blockMask(p, cur)
+            if (bm != null) {
+                val d = summarize(bm, p.w, p.h)
+                if (d.changed in 1..tinyBlockCount(cur.w)) {
+                    delay(EXTRA_SHOT_DELAY_MS.milliseconds)
+                    val extra = retake()?.let { decodeThumb(it) }
+                    val bm2 = extra?.let { blockMask(cur, it) }
+                    if (bm2 != null) stable = summarize(bm2, cur.w, cur.h).changed == 0
+                }
+            }
+        }
+        analyzeThumbs(p, cur, marker, stable)
     }
 
-    internal fun analyzeThumbs(p: Thumb, cur: Thumb, marker: ImageMarker): String {
-        val d = diff(p, cur) ?: return "" // 分辨率 / 方向变化
+    internal fun analyzeThumbs(
+        p: Thumb, cur: Thumb, marker: ImageMarker, stable: Boolean? = null
+    ): String {
+        val bm = blockMask(p, cur) ?: return "" // 分辨率 / 方向变化
+        val d = summarize(bm, p.w, p.h)
 
-        val dead = d.changed <= NOISE_BLOCKS
+        val dead = d.changed == 0
         val pct = d.changed * 100f / d.total
 
         return when (marker) {
-            is ImageMarker.Tap -> tapFeedback(marker, dead, pct, d.box, cur.w, cur.h)
+            is ImageMarker.Tap -> tapFeedback(marker, dead, pct, d, tinyBlockCount(p.w), stable)
             is ImageMarker.Swipe -> swipeFeedback(p, cur, marker, dead)
         }
     }
 
     private fun tapFeedback(
-        t: ImageMarker.Tap, dead: Boolean, pct: Float, box: IntArray?, thumbW: Int, thumbH: Int
+        t: ImageMarker.Tap, dead: Boolean, pct: Float, d: FrameDiff, tiny: Int, stable: Boolean?
     ): String {
         val x = t.x.roundToInt()
         val y = t.y.roundToInt()
@@ -100,18 +143,39 @@ object ActionFeedback {
             }
         }
 
+        val where = d.regions.take(MAX_REPORT_REGIONS)
+            .joinToString(", ") { "[${it.box[0]}, ${it.box[1]}, ${it.box[2]}, ${it.box[3]}]" }
+        val more =
+            if (d.regions.size > MAX_REPORT_REGIONS) " (+${d.regions.size - MAX_REPORT_REGIONS} more)" else ""
+
+        if (d.changed <= tiny) {
+            if (stable == true) {
+                // 变化在 500ms 内保持不动，是真实变化，而非动画/光标闪烁
+                deadTaps.clear()
+                deadDirs.clear()
+                return String.format(
+                    Locale.US, "Subtle screen change (%.1f%%) at %s%s.\n", pct, where, more
+                )
+            }
+            deadTaps.add(t)
+            val attempts = deadTaps.count { near(it, t) }
+            val rep = if (attempts >= 2) " ($attempts consecutive attempts here)" else ""
+            return String.format(
+                Locale.US,
+                "Only a tiny region changed (%.2f%%) at %s%s after tapping ($x, $y)%s. This may be a blinking cursor or ambient animation rather than an effect of the tap; judge from the screenshot.\n",
+                pct,
+                where,
+                more,
+                rep
+            )
+        }
+
         deadTaps.clear()
         deadDirs.clear()
         if (pct > 10f) return ""
-
-        val region = box?.let { b ->
-            val x1 = (b[0] * 999f / thumbW).roundToInt().coerceIn(0, 999)
-            val y1 = (b[1] * 999f / thumbH).roundToInt().coerceIn(0, 999)
-            val x2 = (b[2] * 999f / thumbW).roundToInt().coerceIn(0, 999)
-            val y2 = (b[3] * 999f / thumbH).roundToInt().coerceIn(0, 999)
-            " at [$x1, $y1, $x2, $y2]"
-        }.orEmpty()
-        return String.format(Locale.US, "Subtle screen change (%.1f%%)%s.\n", pct, region)
+        return String.format(
+            Locale.US, "Subtle screen change (%.1f%%) at %s%s.\n", pct, where, more
+        )
     }
 
     private fun swipeFeedback(
@@ -239,15 +303,12 @@ object ActionFeedback {
         null
     }
 
-    private fun diff(a: Thumb, b: Thumb): FrameDiff? {
+    private fun blockMask(a: Thumb, b: Thumb): BlockMask? {
         if (a.w != b.w || a.h != b.h) return null
         val bw = a.w / BLK
         val bh = a.h / BLK
-        var cnt = 0
-        var l = Int.MAX_VALUE;
-        var t = Int.MAX_VALUE;
-        var r = -1;
-        var bt = -1
+        if (bw == 0 || bh == 0) return null
+        val m = BooleanArray(bw * bh)
         for (by in 0 until bh) for (bx in 0 until bw) {
             var c = 0
             for (y in 0 until BLK) for (x in 0 until BLK) {
@@ -260,19 +321,75 @@ object ActionFeedback {
                 val db = abs((p1 and 0xFF) - (p2 and 0xFF))
                 if (dr > PIX_THR || dg > PIX_THR || db > PIX_THR) c++
             }
-            if (c >= BLK_MIN) {
-                cnt++
-                if (bx < l) l = bx; if (bx > r) r = bx
-                if (by < t) t = by; if (by > bt) bt = by
+            if (c >= BLK_MIN) m[by * bw + bx] = true
+        }
+        return BlockMask(bw, bh, m)
+    }
+
+    private fun summarize(bm: BlockMask, w: Int, h: Int): FrameDiff {
+        val bw = bm.bw
+        val bh = bm.bh
+        val m = bm.m
+
+        val dil = BooleanArray(m.size)
+        for (i in m.indices) {
+            if (!m[i]) continue
+            val cx = i % bw;
+            val cy = i / bw
+            for (dy in -MERGE_GAP..MERGE_GAP) for (dx in -MERGE_GAP..MERGE_GAP) {
+                val nx = cx + dx;
+                val ny = cy + dy
+                if (nx in 0 until bw && ny in 0 until bh) dil[ny * bw + nx] = true
             }
         }
-        val box = if (cnt == 0) null else intArrayOf(
-            l * BLK * 999 / a.w,
-            t * BLK * 999 / a.h,
-            ((r + 1) * BLK * 999 / a.w).coerceAtMost(999),
-            ((bt + 1) * BLK * 999 / a.h).coerceAtMost(999)
-        )
-        return FrameDiff(cnt, bh * bw, box)
+
+        val visited = BooleanArray(m.size)
+        val stack = IntArray(m.size)
+        val regions = ArrayList<Region>()
+        var changed = 0
+        for (start in m.indices) {
+            if (!m[start] || visited[start]) continue
+            var sp = 0
+            stack[sp++] = start
+            visited[start] = true
+            var cnt = 0
+            var l = Int.MAX_VALUE;
+            var t = Int.MAX_VALUE;
+            var r = -1;
+            var bt = -1
+            while (sp > 0) {
+                val cur = stack[--sp]
+                val cx = cur % bw;
+                val cy = cur / bw
+                if (m[cur]) { // 只统计真实变化块，膨胀块仅用于连通
+                    cnt++
+                    if (cx < l) l = cx; if (cx > r) r = cx
+                    if (cy < t) t = cy; if (cy > bt) bt = cy
+                }
+                for (dy in -1..1) for (dx in -1..1) {
+                    if (dx == 0 && dy == 0) continue
+                    val nx = cx + dx;
+                    val ny = cy + dy
+                    if (nx !in 0 until bw || ny !in 0 until bh) continue
+                    val ni = ny * bw + nx
+                    if (dil[ni] && !visited[ni]) {
+                        visited[ni] = true; stack[sp++] = ni
+                    }
+                }
+            }
+            if (cnt <= NOISE_BLOCKS) continue // 孤立的 1~2 块为像素级噪声
+
+            var x1 = l * BLK * 999 / w
+            var y1 = t * BLK * 999 / h
+            val x2 = ((r + 1) * BLK * 999 / w).coerceAtMost(999)
+            val y2 = ((bt + 1) * BLK * 999 / h).coerceAtMost(999)
+            if (x1 >= x2) x1 = (x2 - 1).coerceAtLeast(0) // 保证宽高非 0
+            if (y1 >= y2) y1 = (y2 - 1).coerceAtLeast(0)
+            regions.add(Region(cnt, intArrayOf(x1, y1, x2, y2)))
+            changed += cnt
+        }
+        regions.sortByDescending { it.cnt }
+        return FrameDiff(changed, bh * bw, regions)
     }
 
     /** 沿滑动轴估计内容平移（缩略图像素，带符号），未检出返回 0 */
@@ -320,8 +437,8 @@ object ActionFeedback {
             }
         }
 
-        val (gxa, gya) = sobelGrad(a.g, w, h, y0)
-        val (gxb, gyb) = sobelGrad(b.g, w, h, y0)
+        val [gxa, gya] = sobelGrad(a.g, w, h, y0)
+        val [gxb, gyb] = sobelGrad(b.g, w, h, y0)
 
         val stage1 = estimateGlobalAb(
             a.g, b.g, w, h, y0, maxD, vertical, expectedSign, actMask, gxa, gya, gxb, gyb
@@ -471,8 +588,8 @@ object ActionFeedback {
                 }
             }
 
-            val (gx2a, gy2a) = sobelGrad(g2a, w2, h2, y02)
-            val (gx2b, gy2b) = sobelGrad(g2b, w2, h2, y02)
+            val [gx2a, gy2a] = sobelGrad(g2a, w2, h2, y02)
+            val [gx2b, gy2b] = sobelGrad(g2b, w2, h2, y02)
             var ref2A = 0.0
             var ref2B = 0.0
             for (y2 in y02 until h2 - 1) {
