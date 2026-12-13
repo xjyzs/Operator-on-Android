@@ -414,7 +414,7 @@ class FloatingWindowService : AccessibilityService() {
             },
             captureAfterScreenshot = { screenshot(targetDisplayId) },
             decodeThumb = { dataUrl ->
-                withContext(Dispatchers.Default) { ActionFeedback.decodeThumbnail(dataUrl) }
+                withContext(Dispatchers.Default) { ActionFeedback.decodeThumb(dataUrl) }
             },
             hasVisualChange = { beforeThumb, afterScreenshot ->
                 withContext(Dispatchers.Default) {
@@ -468,7 +468,7 @@ class FloatingWindowService : AccessibilityService() {
                     val existing = if (isShowingHint) "" else targetNode.text?.toString().orEmpty()
                     val selStart = targetNode.textSelectionStart
                     val selEnd = targetNode.textSelectionEnd
-                    if (selStart >= 0 && selEnd >= selStart && selEnd <= existing.length) {
+                    if (selStart in 0..selEnd && selEnd <= existing.length) {
                         existing.substring(0, selStart) + text + existing.substring(selEnd)
                     } else {
                         existing + text

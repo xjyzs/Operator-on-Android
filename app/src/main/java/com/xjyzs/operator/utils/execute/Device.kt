@@ -92,31 +92,34 @@ suspend fun screenshot(displayId: Int? = null): String {
     }
     val pfd = (if (isMainScreen) SharedState.withOverlayHidden(capture) else capture()) ?: return ""
 
-    return withContext(Dispatchers.Default) {
-        var sharedMemory: SharedMemory? = null
-        var buffer: ByteBuffer? = null
-        try {
-            sharedMemory = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                SharedMemory.fromFileDescriptor(pfd)
-            } else {
-                val constructor =
-                    SharedMemory::class.java.getDeclaredConstructor(FileDescriptor::class.java)
-                        .apply { isAccessible = true }
-                constructor.newInstance(pfd.fileDescriptor)
-            }
-            buffer = sharedMemory.mapReadOnly()
-            val bytes = ByteArray(sharedMemory.size)
-            buffer.get(bytes)
-            if (bytes.isEmpty()) return@withContext ""
+    return withContext(Dispatchers.Default) { readScreenshotPfd(pfd) }
+}
 
-            "data:image/jpeg;base64," + Base64.encodeToString(bytes, Base64.NO_WRAP)
-        } catch (_: Exception) {
-            ""
-        } finally {
-            buffer?.let { runCatching { SharedMemory.unmap(it) } }
-            sharedMemory?.let { runCatching { it.close() } }
-            runCatching { pfd.close() }
+/** 把截屏 SharedMemory 转为 dataUrl；失败返回空 */
+internal fun readScreenshotPfd(pfd: ParcelFileDescriptor?): String {
+    if (pfd == null) return ""
+    var sharedMemory: SharedMemory? = null
+    var buffer: ByteBuffer? = null
+    try {
+        sharedMemory = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            SharedMemory.fromFileDescriptor(pfd)
+        } else {
+            val constructor =
+                SharedMemory::class.java.getDeclaredConstructor(FileDescriptor::class.java)
+                    .apply { isAccessible = true }
+            constructor.newInstance(pfd.fileDescriptor)
         }
+        buffer = sharedMemory.mapReadOnly()
+        val bytes = ByteArray(sharedMemory.size)
+        buffer.get(bytes)
+        if (bytes.isEmpty()) return ""
+        return "data:image/jpeg;base64," + Base64.encodeToString(bytes, Base64.NO_WRAP)
+    } catch (_: Exception) {
+        return ""
+    } finally {
+        buffer?.let { runCatching { SharedMemory.unmap(it) } }
+        sharedMemory?.let { runCatching { it.close() } }
+        runCatching { pfd.close() }
     }
 }
 
@@ -216,10 +219,12 @@ private suspend fun performSwipe(
     }
     runScreenTouchAction(displayId = displayId, mainScreenAction = {
         ShellExecutor.getInstance().execute("input swipe $rx1 $ry1 $rx2 $ry2 $finalDurationMs")
+        ActionFeedback.noteSwipeMidShot(null) // 主屏为直线滑动，无中间截图
     }, virtualDisplayAction = { targetDisplayId ->
-        InputControlUtils.swipe(
+        val midShot = InputControlUtils.swipe(
             rx1.toInt(), ry1.toInt(), rx2.toInt(), ry2.toInt(), targetDisplayId, finalDurationMs
         )
+        ActionFeedback.noteSwipeMidShot(midShot)
     })
 }
 

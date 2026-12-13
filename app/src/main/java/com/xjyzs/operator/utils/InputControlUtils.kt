@@ -10,7 +10,9 @@ import android.view.Surface
 import com.xjyzs.operator.remote.InputControlClient
 import com.xjyzs.operator.remote.RemoteServiceLauncher
 import com.xjyzs.operator.utils.data.DisplayMetricsStore
+import com.xjyzs.operator.utils.execute.readScreenshotPfd
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlin.math.sin
@@ -24,6 +26,7 @@ object InputControlUtils {
     var displayId: Int = -1
         private set
     private var backgroundReader: ImageReader? = null
+    private const val MID_SHOT_JOIN_TIMEOUT_MS = 2_000L
 
     suspend fun init(context: Context) {
         if (client?.isAlive == true) return
@@ -145,9 +148,10 @@ object InputControlUtils {
         }
     }
 
+    /** 弧形滑动时在垂直偏移量最大处截取一张中间截图，返回其 dataUrl；未截取或失败时为 null */
     fun swipe(
-        startX: Int, startY: Int, endX: Int, endY: Int, displayId: Int, durationMs: Long = 450L
-    ) {
+        startX: Int, startY: Int, endX: Int, endY: Int, displayId: Int, durationMs: Long = 1400L
+    ): String? {
         val random = Random.Default
         val dx = (endX - startX).toDouble()
         val dy = (endY - startY).toDouble()
@@ -165,7 +169,13 @@ object InputControlUtils {
         val ctrl2X = startX + dx * random.nextDouble(0.72, 0.85) + perpX * 0.35
         val ctrl2Y = startY + dy * random.nextDouble(0.72, 0.85) + perpY * 0.35
 
-        // 前段快速滑动，减速逼近，末段在精确终点附近停留并收敛
+        // 曲线垂直偏移量最大的时刻截一张图
+        val peakT = findPeakOffsetProgress(
+            startX.toDouble(), startY.toDouble(), targetX, targetY, ctrl1X, ctrl1Y, ctrl2X, ctrl2Y
+        )
+        var midShot: String? = null
+        var shotThread: Thread? = null
+
         val safeDuration = durationMs.coerceAtLeast(120L)
         val dwellRatio = random.nextDouble(0.18, 0.24)
         val dwellDurationMs = (safeDuration * dwellRatio).toLong().coerceIn(50L, 180L)
@@ -199,6 +209,12 @@ object InputControlUtils {
             val rawT = (elapsed.toDouble() / moveDurationMs).coerceIn(0.0, 1.0)
 
             val progress = easeFastOutSlowIn(rawT, peakTime, decelPower)
+            if (peakT >= 0.0 && shotThread == null && progress >= peakT) {
+                shotThread = Thread { midShot = captureMidShot(displayId) }.apply {
+                    isDaemon = true
+                }
+                shotThread.start()
+            }
             val bx = cubicBezier(progress, startX.toDouble(), ctrl1X, ctrl2X, targetX)
             val by = cubicBezier(progress, startY.toDouble(), ctrl1Y, ctrl2Y, targetY)
             val wobbleEnvelope = when {
@@ -244,7 +260,43 @@ object InputControlUtils {
             moveSync(endX, endY, displayId)
         }
         upSync(endX, endY, displayId)
+        shotThread?.join(MID_SHOT_JOIN_TIMEOUT_MS)
+        return midShot
     }
+
+    /** 采样贝塞尔曲线，返回垂直偏移量（相对起点到终点连线）最大的参数 t；起终点重合时返回 -1 */
+    private fun findPeakOffsetProgress(
+        x0: Double,
+        y0: Double,
+        x3: Double,
+        y3: Double,
+        x1: Double,
+        y1: Double,
+        x2: Double,
+        y2: Double
+    ): Double {
+        val chordDx = x3 - x0
+        val chordDy = y3 - y0
+        if (chordDx == 0.0 && chordDy == 0.0) return -1.0
+        var bestT = 0.0
+        var bestOff = 0.0
+        var t = 0.0
+        while (t <= 1.0) {
+            val px = cubicBezier(t, x0, x1, x2, x3)
+            val py = cubicBezier(t, y0, y1, y2, y3)
+            val off = abs((px - x0) * (-chordDy) + (py - y0) * chordDx)
+            if (off > bestOff) {
+                bestOff = off
+                bestT = t
+            }
+            t += 1.0 / 64
+        }
+        return bestT
+    }
+
+    private fun captureMidShot(displayId: Int): String? = runCatching {
+        readScreenshotPfd(captureScreen(displayId))
+    }.getOrNull()
 
     fun tap(x: Int, y: Int, displayId: Int) {
         val random = Random.Default
@@ -311,7 +363,7 @@ object InputControlUtils {
     }
 
     fun captureScreen(displayId: Int): ParcelFileDescriptor? {
-        val (w, h) = if (displayId > 0 && DisplayMetricsStore.vdWidth > 0 && DisplayMetricsStore.vdHeight > 0) {
+        val [w, h] = if (displayId > 0 && DisplayMetricsStore.vdWidth > 0 && DisplayMetricsStore.vdHeight > 0) {
             DisplayMetricsStore.vdWidth to DisplayMetricsStore.vdHeight
         } else {
             DisplayMetricsStore.currentWidth to DisplayMetricsStore.currentHeight

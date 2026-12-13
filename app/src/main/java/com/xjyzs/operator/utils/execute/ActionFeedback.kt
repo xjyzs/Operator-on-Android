@@ -13,7 +13,14 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlin.time.Duration.Companion.milliseconds
 
-internal class Thumb(val w: Int, val h: Int, val rgb: IntArray, val g: IntArray)
+internal class Thumb(val w: Int, val h: Int, val rgb: IntArray) {
+    val g: IntArray by lazy(LazyThreadSafetyMode.NONE) {
+        IntArray(rgb.size) {
+            val c = rgb[it]
+            (((c shr 16) and 255) * 77 + ((c shr 8) and 255) * 151 + (c and 255) * 28) shr 8
+        }
+    }
+}
 
 private class Region(val cnt: Int, val box: IntArray) // box: l,t,r,b，0-999
 
@@ -24,6 +31,21 @@ private class FrameDiff(
 
 private class BlockMask(val bw: Int, val bh: Int, val m: BooleanArray)
 
+private class DeadSwipe(val dir: String, val x: Float, val y: Float)
+
+private class SwipeGeom(
+    val vertical: Boolean,
+    val dir: String,
+    val axisLen: Int,
+    val expectedPx: Int,
+    val expectedPct: Float,
+    val expectedSign: Int
+) {
+    fun movedPct(shiftPx: Int): Float = shiftPx * 100f / axisLen
+
+    fun ratio(shiftPx: Int): Float = movedPct(shiftPx) / expectedPct
+}
+
 private const val THUMB_PX_PER_DP = 0.4f
 private const val THUMB_MIN_W = 64
 private const val THUMB_MAX_W = 640
@@ -31,7 +53,7 @@ private const val BLK = 4 // 4x4 缩略图像素为一块
 private const val PIX_THR = 20 // RGB 单通道差阈值
 private const val BLK_MIN = 3 // 一块里至少 3 个像素变化才算该块变化
 private const val NOISE_BLOCKS = 2   // 固定块数噪声阈值
-private const val TAP_REPEAT = 40 // 判定相近位置的距离
+private const val TAP_REPEAT = 40 // 判定 tap / 滑动起点是否属于同一区域的距离
 
 private const val MERGE_GAP = 1 // 相距 <=1 块的变化合并为同一区域
 private const val MAX_REPORT_REGIONS = 3
@@ -58,24 +80,24 @@ private fun tinyBlockCount(thumbW: Int): Int {
 
 object ActionFeedback {
     private val deadTaps = ArrayList<ImageMarker.Tap>()
-    private val deadDirs = LinkedHashSet<String>()
+    private val deadDirs = ArrayList<DeadSwipe>()
     private var prevThumb: Thumb? = null
+    private var swipeMidShot: String? = null
 
     private val ALL_SWIPE_DIRS = listOf("up", "down", "left", "right")
 
     /** 新任务/切换或清空会话时调用 */
     fun reset() {
-        deadTaps.clear(); deadDirs.clear(); prevThumb = null
+        deadTaps.clear(); deadDirs.clear(); prevThumb = null; swipeMidShot = null
     }
 
-    internal fun decodeThumbnail(dataUrl: String?): Thumb? {
-        if (dataUrl.isNullOrEmpty()) return null
-        return decodeThumb(dataUrl)
+    /** 记录弧形滑动过程中（垂直偏移量最大处）截取的中间截图 */
+    internal fun noteSwipeMidShot(dataUrl: String?) {
+        swipeMidShot = dataUrl
     }
 
     internal fun hasVisualChange(before: Thumb?, afterDataUrl: String?): Boolean {
         if (before == null) return true
-        if (afterDataUrl.isNullOrEmpty()) return false
         val after = decodeThumb(afterDataUrl) ?: return false
         val bm = blockMask(before, after) ?: return true
         return summarize(bm, before.w, before.h).changed > 0
@@ -87,6 +109,8 @@ object ActionFeedback {
     suspend fun analyze(
         curDataUrl: String?, marker: ImageMarker?, retake: (suspend () -> String?)? = null
     ): String = withContext(Dispatchers.Default) {
+        val midShot = swipeMidShot
+        swipeMidShot = null
         if (curDataUrl == null) {
             prevThumb = null
             return@withContext ""
@@ -110,11 +134,11 @@ object ActionFeedback {
                 }
             }
         }
-        analyzeThumbs(p, cur, marker, stable)
+        analyzeThumbs(p, cur, marker, stable, midShot)
     }
 
     internal fun analyzeThumbs(
-        p: Thumb, cur: Thumb, marker: ImageMarker, stable: Boolean? = null
+        p: Thumb, cur: Thumb, marker: ImageMarker, stable: Boolean? = null, midShot: String? = null
     ): String {
         val bm = blockMask(p, cur) ?: return "" // 分辨率 / 方向变化
         val d = summarize(bm, p.w, p.h)
@@ -124,7 +148,7 @@ object ActionFeedback {
 
         return when (marker) {
             is ImageMarker.Tap -> tapFeedback(marker, dead, pct, d, tinyBlockCount(p.w), stable)
-            is ImageMarker.Swipe -> swipeFeedback(p, cur, marker, dead)
+            is ImageMarker.Swipe -> swipeFeedback(p, cur, marker, dead, midShot)
         }
     }
 
@@ -154,7 +178,7 @@ object ActionFeedback {
                 deadTaps.clear()
                 deadDirs.clear()
                 return String.format(
-                    Locale.US, "Subtle screen change (%.1f%%) at %s%s.\n", pct, where, more
+                    Locale.US, "Subtle screen change (%.1f%%) at %s%s\n", pct, where, more
                 )
             }
             deadTaps.add(t)
@@ -162,7 +186,7 @@ object ActionFeedback {
             val rep = if (attempts >= 2) " ($attempts consecutive attempts here)" else ""
             return String.format(
                 Locale.US,
-                "Only a tiny region changed (%.2f%%) at %s%s after tapping ($x, $y)%s. This may be a blinking cursor or ambient animation rather than an effect of the tap; judge from the screenshot.\n",
+                "Only a tiny region changed (%.2f%%) at %s%s after tapping ($x, $y)%s\n",
                 pct,
                 where,
                 more,
@@ -174,44 +198,49 @@ object ActionFeedback {
         deadDirs.clear()
         if (pct > 10f) return ""
         return String.format(
-            Locale.US, "Subtle screen change (%.1f%%) at %s%s.\n", pct, where, more
+            Locale.US, "Subtle screen change (%.1f%%) at %s%s\n", pct, where, more
         )
     }
 
     private fun swipeFeedback(
-        a: Thumb, b: Thumb, s: ImageMarker.Swipe, dead: Boolean
+        a: Thumb, b: Thumb, s: ImageMarker.Swipe, dead: Boolean, midShot: String? = null
     ): String {
-        val dx = s.x2 - s.x1
-        val dy = s.y2 - s.y1
-        val vertical = abs(dy) >= abs(dx)
-        val dir =
-            if (vertical) (if (dy < 0) "up" else "down") else (if (dx < 0) "left" else "right")
-        val axisLen = if (vertical) a.h else a.w
-        val dist = if (vertical) abs(dy) else abs(dx)
-        val expectedPx = (dist * axisLen / 999f).roundToInt()
-        val expectedPct = dist / 9.99f
-        if (expectedPct < 1f) return ""
-
+        val geom = swipeGeom(a, s) ?: return "" // 滑动过短或期望位移无效
         if (dead) {
-            deadDirs.add(dir)
-            val untried = ALL_SWIPE_DIRS.filter { it !in deadDirs }
-            return if (untried.isNotEmpty()) {
-                "No screen change after swiping $dir (untried: ${untried.joinToString(", ")}). " + "Ensure the gesture starts inside a scrollable container or try another direction.\n"
+            val motionAxis = midShotDetectedAxis(a, midShot, s, geom.vertical, geom.expectedPx)
+            markDeadDir(geom.dir, s.x1, s.y1)
+            val untried = untriedDirs(s.x1, s.y1)
+            val triedSuffix = if (untried.isNotEmpty()) {
+                " (untried: ${untried.joinToString(", ")})"
             } else {
-                "No screen change after swiping $dir (all 4 directions tried). " + "The area around (${s.x1.roundToInt()}, ${s.y1.roundToInt()}) may not be scrollable.\n"
+                " (all 4 directions tried)"
+            }
+            return when (motionAxis) {
+                null -> "No screen change after swiping ${geom.dir}$triedSuffix. " + "Ensure the gesture starts inside a scrollable container or try another direction\n"
+
+                geom.vertical -> {
+                    // 主轴有移动但松手后回弹归位：overscroll 回弹，已到该方向的滚动边界
+                    val tail = if (untried.isEmpty()) {
+                        ". The area around (${s.x1.roundToInt()}, ${s.y1.roundToInt()}) may not be scrollable\n"
+                    } else {
+                        ". Try another direction\n"
+                    }
+                    "No screen change after swiping ${geom.dir}—content moved during the gesture but snapped back, likely reached the scroll boundary$triedSuffix$tail"
+                }
+
+                else -> "No screen change after swiping ${geom.dir}. The container supports ${if (geom.vertical) "horizontal" else "vertical"} swipe\n"
             }
         }
 
-        val expectedSign = if (vertical) (if (dy < 0) -1 else 1) else (if (dx < 0) -1 else 1)
-        val shift = abs(estimateShift(a, b, vertical, expectedPx, expectedSign))
+        val shift = abs(estimateShift(a, b, geom.vertical, geom.expectedPx, geom.expectedSign))
         if (shift == 0) {
             deadTaps.clear()
             deadDirs.clear()
             return ""
         }
 
-        val movedPct = shift * 100f / axisLen
-        val ratio = movedPct / expectedPct
+        val movedPct = geom.movedPct(shift)
+        val ratio = geom.ratio(shift)
 
         return when {
             // 一般滚动
@@ -226,9 +255,9 @@ object ActionFeedback {
                 deadTaps.clear()
                 String.format(
                     Locale.US,
-                    "Content scrolled %.0f%% (exceeded %.0f%% drag due to fling inertia).\n",
+                    "Content scrolled %.0f%% (exceeded %.0f%% drag due to fling inertia)\n",
                     movedPct,
-                    expectedPct
+                    geom.expectedPct
                 )
             }
             // 只滚动一部分
@@ -236,48 +265,105 @@ object ActionFeedback {
                 deadDirs.clear()
                 deadTaps.clear()
                 String.format(
-                    Locale.US, "Content scrolled %.0f%% (of %.0f%% drag).\n", movedPct, expectedPct
+                    Locale.US,
+                    "Content scrolled %.0f%% (of %.0f%% drag)\n",
+                    movedPct,
+                    geom.expectedPct
                 )
             }
             // 到边界
             else -> {
-                deadDirs.add(dir)
+                markDeadDir(geom.dir, s.x1, s.y1)
                 String.format(
                     Locale.US,
-                    "Content barely moved (%.0f%% of %.0f%% drag) after swiping %s—likely reached the scroll boundary.\n",
+                    "Content barely moved (%.0f%% of %.0f%% drag) after swiping %s—likely reached the scroll boundary\n",
                     movedPct,
-                    expectedPct,
-                    dir
+                    geom.expectedPct,
+                    geom.dir
                 )
             }
         }
     }
 
-    internal fun swipeMoveRatio(
-        beforeDataUrl: String?, afterDataUrl: String?, swipe: ImageMarker.Swipe
-    ): Float? {
-        val before = decodeThumbnail(beforeDataUrl) ?: return null
-        val after = decodeThumbnail(afterDataUrl) ?: return null
-        if (before.w != after.w || before.h != after.h) return null
-        val dx = swipe.x2 - swipe.x1
-        val dy = swipe.y2 - swipe.y1
+    private fun swipeGeom(before: Thumb, s: ImageMarker.Swipe): SwipeGeom? {
+        val dx = s.x2 - s.x1
+        val dy = s.y2 - s.y1
         val vertical = abs(dy) >= abs(dx)
+        val dir =
+            if (vertical) (if (dy < 0) "up" else "down") else (if (dx < 0) "left" else "right")
         val axisLen = if (vertical) before.h else before.w
         val dist = if (vertical) abs(dy) else abs(dx)
         val expectedPx = (dist * axisLen / 999f).roundToInt()
         val expectedPct = dist / 9.99f
         if (expectedPct < 1f || expectedPx <= 0) return null
         val expectedSign = if (vertical) (if (dy < 0) -1 else 1) else (if (dx < 0) -1 else 1)
-        val shift = abs(estimateShift(before, after, vertical, expectedPx, expectedSign))
-        val movedPct = shift * 100f / axisLen
-        return movedPct / expectedPct
+        return SwipeGeom(vertical, dir, axisLen, expectedPx, expectedPct, expectedSign)
+    }
+
+    private fun midShotDetectedAxis(
+        before: Thumb, midShot: String?, s: ImageMarker.Swipe, vertical: Boolean, expectedPx: Int
+    ): Boolean? {
+        val mid = midShot?.let { decodeThumb(midShot) } ?: return null
+        val bm = blockMask(before, mid) ?: return null // 已含宽高一致性校验
+        if (summarize(bm, before.w, before.h).changed == 0) return null
+        val dx = s.x2 - s.x1
+        val dy = s.y2 - s.y1
+        val parallelSign = if (vertical) (if (dy < 0) -1 else 1) else (if (dx < 0) -1 else 1)
+        val parallelExpected = expectedPx / 2 // 中点处平行轴只滑了约全程一半
+        val perpAxisLen = if (vertical) before.w else before.h
+        val perpExpected =
+            (expectedPx / 4).coerceAtMost(perpAxisLen / 6).coerceAtLeast(3) // 法向只是略微偏移
+        val vShift = estimateShift(
+            before,
+            mid,
+            true,
+            if (vertical) parallelExpected else perpExpected,
+            if (vertical) parallelSign else 0
+        )
+        val hShift = estimateShift(
+            before,
+            mid,
+            false,
+            if (vertical) perpExpected else parallelExpected,
+            if (vertical) 0 else parallelSign
+        )
+        if (vShift == 0 && hShift == 0) return null // 水波纹、光标闪烁等非平移变化
+        return when {
+            hShift != 0 && vShift == 0 -> false
+            hShift == 0 -> true
+            else -> abs(vShift) >= abs(hShift)
+        }
+    }
+
+    internal fun swipeMoveRatio(
+        beforeDataUrl: String?, afterDataUrl: String?, swipe: ImageMarker.Swipe
+    ): Float? {
+        val before = decodeThumb(beforeDataUrl) ?: return null
+        val after = decodeThumb(afterDataUrl) ?: return null
+        if (before.w != after.w || before.h != after.h) return null
+        val geom = swipeGeom(before, swipe) ?: return null
+        val shift =
+            abs(estimateShift(before, after, geom.vertical, geom.expectedPx, geom.expectedSign))
+        return geom.ratio(shift)
     }
 
     private fun near(a: ImageMarker.Tap, b: ImageMarker.Tap) =
         abs(a.x - b.x) <= TAP_REPEAT && abs(a.y - b.y) <= TAP_REPEAT
 
+    private fun markDeadDir(dir: String, x: Float, y: Float) {
+        val same = deadDirs.any { it.dir == dir && nearOrigin(it, x, y) }
+        if (!same) deadDirs.add(DeadSwipe(dir, x, y))
+    }
 
-    private fun decodeThumb(dataUrl: String): Thumb? = try {
+    private fun untriedDirs(x: Float, y: Float): List<String> =
+        ALL_SWIPE_DIRS.filter { d -> deadDirs.none { it.dir == d && nearOrigin(it, x, y) } }
+
+    private fun nearOrigin(d: DeadSwipe, x: Float, y: Float) =
+        abs(d.x - x) <= TAP_REPEAT && abs(d.y - y) <= TAP_REPEAT
+
+
+    internal fun decodeThumb(dataUrl: String?): Thumb? = try {
+        if (dataUrl.isNullOrEmpty()) return null
         val bytes = Base64.decode(dataUrl.substringAfter("base64,"), Base64.DEFAULT)
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
@@ -294,11 +380,7 @@ object ActionFeedback {
         s.getPixels(px, 0, thumbW, 0, 0, thumbW, th)
         if (s !== full) s.recycle()
         full.recycle()
-        Thumb(
-            w = thumbW, h = th, rgb = px, g = IntArray(px.size) {
-                val c = px[it]
-                (((c shr 16) and 255) * 77 + ((c shr 8) and 255) * 151 + (c and 255) * 28) shr 8
-            })
+        Thumb(w = thumbW, h = th, rgb = px)
     } catch (_: Exception) {
         null
     }
@@ -392,7 +474,6 @@ object ActionFeedback {
         return FrameDiff(changed, bh * bw, regions)
     }
 
-    /** 沿滑动轴估计内容平移（缩略图像素，带符号），未检出返回 0 */
     private fun estimateShift(
         a: Thumb, b: Thumb, vertical: Boolean, expected: Int, expectedSign: Int = 0
     ): Int {
@@ -445,9 +526,7 @@ object ActionFeedback {
         )
         if (stage1 != 0) return stage1
 
-        return estimateGlobalDiffGrad(
-            w, h, y0, maxD, vertical, expectedSign, actMask, gxa, gya, gxb, gyb
-        )
+        return estimateGlobalDiffGrad(w, h, y0, maxD, vertical, actMask, gxa, gya, gxb, gyb)
     }
 
     private fun sobelGrad(g: IntArray, w: Int, h: Int, y0: Int): Pair<IntArray, IntArray> {
@@ -670,7 +749,6 @@ object ActionFeedback {
         y0: Int,
         maxD: Int,
         vertical: Boolean,
-        expectedSign: Int,
         actMask: BooleanArray,
         gxa: IntArray,
         gya: IntArray,
@@ -716,7 +794,6 @@ object ActionFeedback {
         val minOverlapEnergy = totalDiffEnergy * 0.12
         var bestD = 0
         var bestSd = 0.0
-        var bestFlip = -1.0
 
         val yEnd = h - 1
         val xEnd = w - 1
@@ -771,16 +848,15 @@ object ActionFeedback {
 
             if (cnt >= 16 && (n1 + n2) * step * step >= minOverlapEnergy && n1 > 0.0 && n2 > 0.0) {
                 val sd = anti / (0.5 * (n1 + n2))
-                if (sd > bestSd) {
+                val fl = if (fe1 > 0.0 && fe2 > 0.0) flip / kotlin.math.sqrt(fe1 * fe2) else 0.0
+                if (sd > bestSd && fl > 0.0) {
                     bestSd = sd
                     bestD = d
-                    bestFlip =
-                        if (fe1 > 0.0 && fe2 > 0.0) flip / kotlin.math.sqrt(fe1 * fe2) else 0.0
                 }
             }
         }
 
-        if (bestD == 0 || bestSd < 0.25 || bestFlip <= 0.0) return 0
-        return if (expectedSign != 0) bestD * expectedSign else bestD
+        if (bestD == 0 || bestSd < 0.25) return 0
+        return bestD
     }
 }
