@@ -291,9 +291,7 @@ fun WelcomeUI() {
                 Spacer(Modifier.height(16.dp))
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                     Button({
-                        if (SharedState.apiUrl.isBlank() && apiPref.getString("apiUrl", "")
-                                .isNullOrEmpty()
-                        ) {
+                        if (SharedState.apiUrl.isBlank()) {
                             context.startActivity(Intent(context, MainActivity::class.java))
                             context.startActivity(Intent(context, ConfigActivity::class.java))
                         } else {

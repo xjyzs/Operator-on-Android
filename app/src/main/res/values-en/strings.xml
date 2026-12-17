@@ -48,9 +48,9 @@
     <string name="no_matching_models">No matching models</string>
     <string name="remote_management">Remote Management</string>
     <string name="access_url_title">Access URLs</string>
-    <string name="screen_layout_length">Screen layout (length %d)</string>
 
     <!-- ConfigActivity -->
+    <string name="screen_layout">Screen layout</string>
     <string name="general_section">General</string>
     <string name="overlay_permission_not_granted">Overlay permission not granted</string>
     <string name="grant_permission">Grant Permission</string>

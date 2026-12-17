@@ -85,8 +85,7 @@ interface UiActionDriver {
     ): Boolean
 
     suspend fun type(text: String, clear: Boolean = true)
-    suspend fun key(keyCodes: IntArray)
-    suspend fun key(keyCodes: IntArray, rawKeys: String) = key(keyCodes)
+    suspend fun key(keyCodes: IntArray, rawKeys: String)
     suspend fun launch(app: String)
     suspend fun forceStop(app: String)
     suspend fun openUrl(url: String)
@@ -123,7 +122,7 @@ class DeviceUiActionDriver(
             val raw = withContext(Dispatchers.IO) {
                 FloatingWindowService.getRawLayout(displayId, pkg)
             }
-            if (raw.errorText == null && AgentController.uiTreeTracker.isKnownId(id, pkg)) {
+            if (AgentController.uiTreeTracker.isKnownId(id, pkg)) {
                 AgentController.uiTreeTracker.refresh(raw, pkg)
                 AgentController.uiTreeTracker.resolveTargetDetail(id)
             } else {
@@ -181,10 +180,6 @@ class DeviceUiActionDriver(
     override suspend fun type(text: String, clear: Boolean) {
         NotificationUtils.update(ctx, title = ctx.getString(R.string.notification_type, text))
         type(text, displayId, clear)
-    }
-
-    override suspend fun key(keyCodes: IntArray) {
-        key(keyCodes, keyCodes.joinToString("+"))
     }
 
     override suspend fun key(keyCodes: IntArray, rawKeys: String) {
@@ -289,7 +284,7 @@ class UiActionSession(
     }
 
     suspend fun getIdByText(args: Array<Any?>): Int? {
-        val (query, exact) = parseFindArgs("getIdByText", args)
+        val [query, exact] = parseFindArgs("getIdByText", args)
         return readLocked {
             if (hasActed && lastAction != "wait" && !settledAfterAction) {
                 delayFn(shortDelayMs)
@@ -300,7 +295,7 @@ class UiActionSession(
     }
 
     suspend fun getIdsByText(args: Array<Any?>): List<Int> {
-        val (query, exact) = parseFindArgs("getIdsByText", args)
+        val [query, exact] = parseFindArgs("getIdsByText", args)
         return readLocked {
             if (hasActed && lastAction != "wait" && !settledAfterAction) {
                 delayFn(shortDelayMs)
@@ -327,7 +322,7 @@ class UiActionSession(
     }
 
     suspend fun tap(args: Array<Any?>) {
-        val (x, y) = args.requireVec2("tap", 0, "pos")
+        val [x, y] = args.requireVec2("tap", 0, "pos")
         val opts = parseTapOpts("tap", args.getOrNull(1))
         driver.onTap()
         runAction("tap") { executeTap(x, y, "", opts) }
@@ -357,8 +352,8 @@ class UiActionSession(
     }
 
     suspend fun swipe(args: Array<Any?>) {
-        val (x1, y1) = args.requireVec2("swipe", 0, "from")
-        val (x2, y2) = args.requireVec2("swipe", 1, "to")
+        val [x1, y1] = args.requireVec2("swipe", 0, "from")
+        val [x2, y2] = args.requireVec2("swipe", 1, "to")
         val overrideDurationMs = parseSwipeDuration(args.getOrNull(2))
         runAction("swipe") {
             driver.swipe(x1, y1, x2, y2, overrideDurationMs)
@@ -367,8 +362,8 @@ class UiActionSession(
     }
 
     suspend fun swipeUntil(args: Array<Any?>): Boolean {
-        val (x1, y1) = args.requireVec2("swipeUntil", 0, "from")
-        val (x2, y2) = args.requireVec2("swipeUntil", 1, "to")
+        val [x1, y1] = args.requireVec2("swipeUntil", 0, "from")
+        val [x2, y2] = args.requireVec2("swipeUntil", 1, "to")
         val keyword = args.requireNonBlankString("swipeUntil", 2, "text")
         val maxSwipes = args.getOrNull(3)?.asIntStrict("swipeUntil", "maxSwipes") ?: 10
         if (maxSwipes < 1) uiError(
@@ -382,8 +377,8 @@ class UiActionSession(
     }
 
     suspend fun swipeToEdge(args: Array<Any?>): Boolean {
-        val (x1, y1) = args.requireVec2("swipeToEdge", 0, "from")
-        val (x2, y2) = args.requireVec2("swipeToEdge", 1, "to")
+        val [x1, y1] = args.requireVec2("swipeToEdge", 0, "from")
+        val [x2, y2] = args.requireVec2("swipeToEdge", 1, "to")
         val maxSwipes = args.getOrNull(2)?.asIntStrict("swipeToEdge", "maxSwipes") ?: 20
         if (maxSwipes < 1) uiError(
             "swipeToEdge", "'maxSwipes' must be >= 1", errorType = "RangeError"

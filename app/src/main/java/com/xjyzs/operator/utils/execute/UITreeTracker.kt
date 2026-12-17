@@ -41,7 +41,7 @@ data class UIElement(
 }
 
 data class CapturedLayout(
-    val elements: List<UIElement>, val accessibilityReadable: Boolean, val errorText: String? = null
+    val elements: List<UIElement>, val accessibilityReadable: Boolean
 )
 
 data class TrackedElement(
@@ -171,7 +171,6 @@ class UITreeTracker {
 
     @Synchronized
     fun refresh(captured: CapturedLayout, packageName: String) {
-        if (captured.errorText != null) return
         assignTrackedElements(captured.elements, packageName)
         needsEmittedRematch = true
     }
@@ -179,7 +178,6 @@ class UITreeTracker {
     @Synchronized
     fun format(captured: CapturedLayout, packageName: String, mode: UIMode): FormattedLayout {
         if (mode == UIMode.NONE) return FormattedLayout("", mode)
-        if (captured.errorText != null) return FormattedLayout(captured.errorText, mode)
 
         val curr = captured.elements
         val prevEmitted = emittedElements
@@ -395,37 +393,25 @@ class UITreeTracker {
         val prevIdx: Int, val currIdx: Int, var score: Double, val anchorEligible: Boolean = false
     )
 
-    private fun countNonTrivialLabels(elements: List<UIElement>): Map<String, Int> {
+    private fun countBy(
+        elements: List<UIElement>, keyOf: (UIElement) -> String?
+    ): Map<String, Int> {
         val counts = HashMap<String, Int>(elements.size)
         for (el in elements) {
-            if (!isTrivialLabel(el.label)) {
-                counts[el.label] = (counts[el.label] ?: 0) + 1
-            }
+            val key = keyOf(el) ?: continue
+            counts[key] = (counts[key] ?: 0) + 1
         }
         return counts
     }
 
-    private fun countResIds(elements: List<UIElement>): Map<String, Int> {
-        val counts = HashMap<String, Int>(elements.size)
-        for (el in elements) {
-            val rid = el.effectiveResId
-            if (rid.isNotEmpty()) {
-                counts[rid] = (counts[rid] ?: 0) + 1
-            }
-        }
-        return counts
-    }
+    private fun countNonTrivialLabels(elements: List<UIElement>): Map<String, Int> =
+        countBy(elements) { el -> el.label.takeIf { !isTrivialLabel(it) } }
 
-    private fun countRowElKeys(elements: List<UIElement>): Map<String, Int> {
-        val counts = HashMap<String, Int>(elements.size)
-        for (el in elements) {
-            if (el.rowKey.isNotEmpty()) {
-                val k = rowElementKey(el)
-                counts[k] = (counts[k] ?: 0) + 1
-            }
-        }
-        return counts
-    }
+    private fun countResIds(elements: List<UIElement>): Map<String, Int> =
+        countBy(elements) { el -> el.effectiveResId.takeIf { it.isNotEmpty() } }
+
+    private fun countRowElKeys(elements: List<UIElement>): Map<String, Int> =
+        countBy(elements) { el -> if (el.rowKey.isEmpty()) null else rowElementKey(el) }
 
     private fun rowElementKey(el: UIElement): String =
         "${el.rowKey}|${el.effectiveResId}|${el.treePath}"
@@ -474,6 +460,15 @@ class UITreeTracker {
         return p.rowKey != c.rowKey
     }
 
+    /** inScroll 不一致、滚动容器冲突、rowKey 冲突——三者任一即否决配对 */
+    private fun hasScrollConflict(p: UIElement, c: UIElement): Boolean {
+        if (p.inScroll != c.inScroll) return true
+        if (p.inScroll && p.scrollContainerId.isNotEmpty() && c.scrollContainerId.isNotEmpty() && p.scrollContainerId != c.scrollContainerId) {
+            return true
+        }
+        return hasConflictingRowKey(p, c)
+    }
+
     private fun matchRetiredElements(
         curr: List<UIElement>,
         matchCurrToPrev: Map<Int, Int>,
@@ -519,11 +514,7 @@ class UITreeTracker {
                 if (cIdx in matchCurrToPrev || uidMatchedCurr[cIdx]) continue
                 val cEl = curr[cIdx]
                 if (!shouldAssignId(cEl)) continue
-                if (rEl.inScroll != cEl.inScroll) continue
-                if (rEl.inScroll && rEl.scrollContainerId.isNotEmpty() && cEl.scrollContainerId.isNotEmpty() && rEl.scrollContainerId != cEl.scrollContainerId) {
-                    continue
-                }
-                if (hasConflictingRowKey(rEl, cEl)) continue
+                if (hasScrollConflict(rEl, cEl)) continue
 
                 val cTrivial = isTrivialLabel(cEl.label)
                 val cResId = cEl.effectiveResId
@@ -919,11 +910,7 @@ class UITreeTracker {
         }
 
         if (p.isOut != c.isOut) return -1.0
-        if (p.inScroll != c.inScroll) return -1.0
-        if (p.inScroll && p.scrollContainerId.isNotEmpty() && c.scrollContainerId.isNotEmpty() && p.scrollContainerId != c.scrollContainerId) {
-            return -1.0
-        }
-        if (hasConflictingRowKey(p, c)) return -1.0
+        if (hasScrollConflict(p, c)) return -1.0
 
         val iou = rectIoU(p, c)
         val dx = abs(p.nx - c.nx)

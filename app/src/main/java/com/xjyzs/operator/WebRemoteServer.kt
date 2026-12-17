@@ -70,7 +70,7 @@ object WebRemoteServer {
         server.start(wait = false)
         engine = server.engine
         RemoteBridge.serverRunning.value = true
-        s.launch { messageLoop() }
+        s.launch { ChatRepository.messages.collect { broadcast(messagesJson()) } }
         s.launch { screenshotLoop() }
         s.launch { RemoteBridge.runningState.collect { broadcast(stateJson(it)) } }
     }
@@ -127,19 +127,6 @@ object WebRemoteServer {
         }
     }
 
-    private suspend fun messageLoop() {
-        var lastSig = ""
-        while (scope?.isActive == true) {
-            val msgs = ChatRepository.messages.value
-            val sig = msgs.joinToString("\u0001") { "${it.role}\u0002${it.toWebText()}" }
-            if (sig != lastSig) {
-                lastSig = sig
-                broadcast(messagesJson())
-            }
-            delay(150.milliseconds)
-        }
-    }
-
     private suspend fun screenshotLoop() {
         while (scope?.isActive == true) {
             val img = FloatingWindowService.captureScreenForWeb()
@@ -170,8 +157,7 @@ object WebRemoteServer {
         val urls = mutableListOf<String>()
         try {
             NetworkInterface.getNetworkInterfaces().asSequence()
-                .flatMap { it.inetAddresses.asSequence() }
-                .filter { !it.isLoopbackAddress }
+                .flatMap { it.inetAddresses.asSequence() }.filter { !it.isLoopbackAddress }
                 .forEach { addr ->
                     val host = when (addr) {
                         is Inet6Address -> {
@@ -197,12 +183,9 @@ fun ChatMessage.toWebText(): String {
     return if (t.isBlank()) calls else "$t\n$calls"
 }
 
-private fun escapeHtml(s: String): String = s
-    .replace("&", "&amp;")
-    .replace("<", "&lt;")
-    .replace(">", "&gt;")
-    .replace("\"", "&quot;")
-    .replace("'", "&#39;")
+private fun escapeHtml(s: String): String =
+    s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;")
+        .replace("'", "&#39;")
 
 private fun buildHtmlPage(): String {
     val ctx = SharedState.appContext

@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -130,6 +131,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.xjyzs.operator.ui.ModelSelectorDialog
 import com.xjyzs.operator.ui.ReasoningTierSelectorDialog
 import com.xjyzs.operator.ui.theme.OperatorTheme
+import com.xjyzs.operator.ui.tierDisplayName
 import com.xjyzs.operator.utils.AgentController
 import com.xjyzs.operator.utils.InputControlUtils
 import com.xjyzs.operator.utils.RunningState
@@ -140,17 +142,15 @@ import com.xjyzs.operator.utils.data.ChatRepository
 import com.xjyzs.operator.utils.data.DisplayMetricsStore
 import com.xjyzs.operator.utils.data.ModelConfigRepository
 import com.xjyzs.operator.utils.data.ModelsStoreData
-import com.xjyzs.operator.utils.data.REASONING_DEFAULT_KEY
 import com.xjyzs.operator.utils.data.Role
 import com.xjyzs.operator.utils.data.SessionTokens
 import com.xjyzs.operator.utils.data.SharedState
 import com.xjyzs.operator.utils.data.SharedState.apiPref
 import com.xjyzs.operator.utils.execute.CPUFreq
 import com.xjyzs.operator.utils.execute.ShellExecutor
-import com.xjyzs.operator.utils.getCachedInstalledApps
-import com.xjyzs.operator.utils.getInstalledApps
 import com.xjyzs.operator.utils.getVibrator
 import com.xjyzs.operator.utils.preloadAppsInBackground
+import com.xjyzs.operator.utils.rememberInstalledAppsForDialog
 import com.xjyzs.operator.utils.restoreImeOnLaunch
 import com.xjyzs.operator.utils.ui.AppSelectorDialog
 import com.xjyzs.operator.utils.ui.ChatAutoScrollEffect
@@ -196,9 +196,7 @@ internal fun extractSessionTitle(raw: String): String {
 }
 
 internal fun resolveSessionTitle(
-    customTitle: String?,
-    firstUserMessage: String?,
-    defaultNewTitle: String
+    customTitle: String?, firstUserMessage: String?, defaultNewTitle: String
 ): String = when {
     !customTitle.isNullOrBlank() -> customTitle
     !firstUserMessage.isNullOrBlank() -> extractSessionTitle(firstUserMessage)
@@ -225,8 +223,7 @@ fun MainUI() {
     var showDialog by remember { mutableStateOf(false) }
     var showVirtualScreenPreview by remember { mutableStateOf(false) }
 
-    var installedApps by remember { mutableStateOf(getCachedInstalledApps(context).orEmpty()) }
-    var isLoadingApps by remember { mutableStateOf(false) }
+    val [installedApps, isLoadingApps] = rememberInstalledAppsForDialog(showDialog)
 
     val leftDrawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val rightDrawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
@@ -288,19 +285,6 @@ fun MainUI() {
         }
     }
 
-    LaunchedEffect(showDialog) {
-        if (showDialog) {
-            val cached = getCachedInstalledApps(context)
-            if (cached != null) {
-                installedApps = cached
-            } else {
-                isLoadingApps = installedApps.isEmpty()
-                installedApps = getInstalledApps(context)
-                isLoadingApps = false
-            }
-        }
-    }
-
     LaunchedEffect(Unit) {
         val useShizuku = apiPref.getBoolean("useShizuku", false)
         val hasShell = verifyShellAccess(executor, useShizuku)
@@ -358,10 +342,17 @@ fun MainUI() {
 
     fun notifyAiAnswering() {
         Toast.makeText(
-            context,
-            context.getString(R.string.ai_answering),
-            Toast.LENGTH_SHORT
+            context, context.getString(R.string.ai_answering), Toast.LENGTH_SHORT
         ).show()
+    }
+
+    suspend fun runUnlessAgentBusy(block: suspend () -> Unit) {
+        val state = AgentController.runningState.value
+        if (state == RunningState.RUNNING || state == RunningState.CONNECTING) {
+            notifyAiAnswering()
+        } else {
+            block()
+        }
     }
 
     val defaultNewTitle = stringResource(R.string.new_conversation)
@@ -401,18 +392,18 @@ fun MainUI() {
 
     val handleMainButton: (String) -> Unit = { textToSend ->
         val editTarget = editingMessage
-        val canSend = editTarget == null || textToSend.isNotBlank() ||
-                (runningState != RunningState.STOP && runningState != RunningState.TAKE_OVER)
+        val canSend =
+            editTarget == null || textToSend.isNotBlank() || (runningState != RunningState.STOP && runningState != RunningState.TAKE_OVER)
         if (canSend) {
             scope.launch {
                 mainButtonAction(
                     textToSend, executor, context, {
-                        inputMsg = TextFieldValue("")
-                        editingMessage = null
-                    }, {
-                        keyboardController?.hide()
-                        focusManager.clearFocus()
-                    }, branchParentId = editTarget?.parentId
+                    inputMsg = TextFieldValue("")
+                    editingMessage = null
+                }, {
+                    keyboardController?.hide()
+                    focusManager.clearFocus()
+                }, branchParentId = editTarget?.parentId
                 )
             }
         }
@@ -611,9 +602,7 @@ fun MainUI() {
                                             scope.launch {
                                                 leftDrawerState.close()
                                                 if (sid != currentSessionId) {
-                                                    if (AgentController.runningState.value == RunningState.RUNNING || AgentController.runningState.value == RunningState.CONNECTING) {
-                                                        notifyAiAnswering()
-                                                    } else {
+                                                    runUnlessAgentBusy {
                                                         if (AgentController.runningState.value == RunningState.TAKE_OVER) {
                                                             AgentController.stopAndWait()
                                                         }
@@ -625,10 +614,8 @@ fun MainUI() {
                                             }
                                         },
                                         onNewSession = {
-                                            if (AgentController.runningState.value == RunningState.RUNNING || AgentController.runningState.value == RunningState.CONNECTING) {
-                                                notifyAiAnswering()
-                                            } else {
-                                                scope.launch {
+                                            scope.launch {
+                                                runUnlessAgentBusy {
                                                     leftDrawerState.close()
                                                     if (AgentController.runningState.value == RunningState.TAKE_OVER) {
                                                         AgentController.stopAndWait()
@@ -673,26 +660,24 @@ fun MainUI() {
                                 inputMsg = TextFieldValue("")
                             },
                             onEditMessage = { msg, taskText ->
-                                if (AgentController.runningState.value == RunningState.RUNNING || AgentController.runningState.value == RunningState.CONNECTING) {
-                                    notifyAiAnswering()
-                                } else {
-                                    editingMessage = msg
-                                    inputMsg = TextFieldValue(
-                                        taskText, selection = TextRange(taskText.length)
-                                    )
-                                    inputFocusRequester.requestFocus()
-                                    keyboardController?.show()
+                                scope.launch {
+                                    runUnlessAgentBusy {
+                                        editingMessage = msg
+                                        inputMsg = TextFieldValue(
+                                            taskText, selection = TextRange(taskText.length)
+                                        )
+                                        inputFocusRequester.requestFocus()
+                                        keyboardController?.show()
+                                    }
                                 }
                             },
                             onSwitchBranch = { msgId, delta ->
-                                if (AgentController.runningState.value == RunningState.RUNNING || AgentController.runningState.value == RunningState.CONNECTING) {
-                                    notifyAiAnswering()
-                                } else {
-                                    if (AgentController.runningState.value == RunningState.TAKE_OVER) {
-                                        AgentController.stop()
-                                    }
-                                    editingMessage = null
-                                    scope.launch {
+                                scope.launch {
+                                    runUnlessAgentBusy {
+                                        if (AgentController.runningState.value == RunningState.TAKE_OVER) {
+                                            AgentController.stop()
+                                        }
+                                        editingMessage = null
                                         ChatRepository.switchBranch(msgId, delta)
                                     }
                                 }
@@ -827,6 +812,25 @@ internal fun formatTokenCount(count: Long): String = when {
 }
 
 @Composable
+private fun RowScope.StatCell(label: String, value: String, weight: Float) {
+    Column(Modifier.weight(weight)) {
+        Text(
+            label,
+            color = MaterialTheme.colorScheme.secondary,
+            fontSize = 13.sp,
+            modifier = Modifier.padding(start = 4.dp)
+        )
+        Text(
+            value,
+            fontSize = 18.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(start = 4.dp)
+        )
+    }
+}
+
+@Composable
 fun RightDrawerContent(
     usesVirtualScreen: Boolean,
     sessionTokens: SessionTokens,
@@ -935,102 +939,30 @@ fun RightDrawerContent(
                     )
                 }
                 Row(modifier = Modifier.fillMaxWidth()) {
-                    Column(Modifier.weight(1f)) {
-                        Text(
-                            stringResource(R.string.input_label),
-                            color = MaterialTheme.colorScheme.secondary,
-                            fontSize = 13.sp,
-                            modifier = Modifier.padding(start = 4.dp)
-                        )
-                        Text(
-                            formatTokenCount(sessionTokens.promptTokens),
-                            fontSize = 18.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(start = 4.dp)
-                        )
-                    }
-                    Column(Modifier.weight(0.9f)) {
-                        Text(
-                            stringResource(R.string.output_label),
-                            color = MaterialTheme.colorScheme.secondary,
-                            fontSize = 13.sp,
-                            modifier = Modifier.padding(start = 4.dp)
-                        )
-                        Text(
-                            formatTokenCount(sessionTokens.completionTokens),
-                            fontSize = 18.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(start = 4.dp)
-                        )
-                    }
+                    StatCell(
+                        stringResource(R.string.input_label),
+                        formatTokenCount(sessionTokens.promptTokens),
+                        1f
+                    )
+                    StatCell(
+                        stringResource(R.string.output_label),
+                        formatTokenCount(sessionTokens.completionTokens),
+                        0.9f
+                    )
                 }
                 Spacer(Modifier.height(6.dp))
                 Row(modifier = Modifier.fillMaxWidth()) {
-                    Column(Modifier.weight(1f)) {
-                        Text(
-                            stringResource(R.string.context_length_label),
-                            color = MaterialTheme.colorScheme.secondary,
-                            fontSize = 13.sp,
-                            modifier = Modifier.padding(start = 4.dp)
-                        )
-                        Text(
-                            formatTokenCount(sessionTokens.contextTokens),
-                            fontSize = 18.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(start = 4.dp)
-                        )
-                    }
-                    Column(Modifier.weight(0.9f)) {
-                        Text(
-                            stringResource(R.string.cache_hit_label),
-                            color = MaterialTheme.colorScheme.secondary,
-                            fontSize = 13.sp,
-                            modifier = Modifier.padding(start = 4.dp)
-                        )
-                        Text(
-                            cacheHitText,
-                            fontSize = 18.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(start = 4.dp)
-                        )
-                    }
+                    StatCell(
+                        stringResource(R.string.context_length_label),
+                        formatTokenCount(sessionTokens.contextTokens),
+                        1f
+                    )
+                    StatCell(stringResource(R.string.cache_hit_label), cacheHitText, 0.9f)
                 }
                 Spacer(Modifier.height(6.dp))
                 Row(modifier = Modifier.fillMaxWidth()) {
-                    Column(Modifier.weight(1f)) {
-                        Text(
-                            stringResource(R.string.output_speed_label),
-                            color = MaterialTheme.colorScheme.secondary,
-                            fontSize = 13.sp,
-                            modifier = Modifier.padding(start = 4.dp)
-                        )
-                        Text(
-                            speedText,
-                            fontSize = 18.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(start = 4.dp)
-                        )
-                    }
-                    Column(Modifier.weight(0.9f)) {
-                        Text(
-                            stringResource(R.string.avg_ttft_label),
-                            color = MaterialTheme.colorScheme.secondary,
-                            fontSize = 13.sp,
-                            modifier = Modifier.padding(start = 4.dp)
-                        )
-                        Text(
-                            ttftText,
-                            fontSize = 18.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(start = 4.dp)
-                        )
-                    }
+                    StatCell(stringResource(R.string.output_speed_label), speedText, 1f)
+                    StatCell(stringResource(R.string.avg_ttft_label), ttftText, 0.9f)
                 }
             }
 
@@ -1254,9 +1186,7 @@ fun MainScaffold(
                         val modelDisplayName = activeModel?.name?.takeIf { it.isNotBlank() }
                             ?: stringResource(R.string.not_configured)
                         val tierDisplay = if (activeModel?.reasoningEnabled == true) {
-                            activeModel.selectedTier?.takeIf {
-                                it.isNotBlank() && it != REASONING_DEFAULT_KEY
-                            } ?: stringResource(R.string.reasoning_tier_default)
+                            activeModel.tierDisplayName()
                         } else null
 
                         var checked by remember { mutableStateOf(false) }
@@ -1513,8 +1443,8 @@ fun FullscreenVirtualScreen(
         else wm.defaultDisplay.getRealMetrics(dm)
         dm
     }
-    val hasActiveVd = InputControlUtils.displayId != -1 &&
-            DisplayMetricsStore.vdWidth > 0 && DisplayMetricsStore.vdHeight > 0
+    val hasActiveVd =
+        InputControlUtils.displayId != -1 && DisplayMetricsStore.vdWidth > 0 && DisplayMetricsStore.vdHeight > 0
     val targetWidth = if (hasActiveVd) DisplayMetricsStore.vdWidth else metrics.widthPixels
     val targetHeight = if (hasActiveVd) DisplayMetricsStore.vdHeight else metrics.heightPixels
     val targetDpi = if (hasActiveVd && DisplayMetricsStore.densityDpi > 0) {

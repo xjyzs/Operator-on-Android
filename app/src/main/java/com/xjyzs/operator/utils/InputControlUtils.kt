@@ -358,19 +358,7 @@ object InputControlUtils {
         client?.moveAppToDisplay(packageName, displayId)
     }
 
-    fun setSize(width: Int, height: Int) {
-        client?.setSize(width, height)
-    }
-
-    fun captureScreen(displayId: Int): ParcelFileDescriptor? {
-        val [w, h] = if (displayId > 0 && DisplayMetricsStore.vdWidth > 0 && DisplayMetricsStore.vdHeight > 0) {
-            DisplayMetricsStore.vdWidth to DisplayMetricsStore.vdHeight
-        } else {
-            DisplayMetricsStore.currentWidth to DisplayMetricsStore.currentHeight
-        }
-        setSize(w, h)
-        return client?.captureScreen(displayId)
-    }
+    fun captureScreen(displayId: Int): ParcelFileDescriptor? = client?.captureScreen(displayId)
 
     fun getClient(): InputControlClient? {
         var c = client

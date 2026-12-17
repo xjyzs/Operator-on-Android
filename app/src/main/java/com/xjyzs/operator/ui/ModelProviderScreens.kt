@@ -671,9 +671,7 @@ fun ProviderEditScreen(
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(model.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     if (model.reasoningEnabled) {
-                                        val tierDisplay =
-                                            model.selectedTier?.takeIf { it.isNotBlank() && it != REASONING_DEFAULT_KEY }
-                                                ?: stringResource(R.string.reasoning_tier_default)
+                                        val tierDisplay = model.tierDisplayName()
                                         Text(
                                             text = "${stringResource(R.string.reasoning_level)}: $tierDisplay",
                                             style = MaterialTheme.typography.bodySmall,
@@ -1112,9 +1110,7 @@ fun ModelSelectorDialog(
                                             overflow = TextOverflow.Ellipsis
                                         )
                                         if (model.reasoningEnabled) {
-                                            val tierDisplay = model.selectedTier?.takeIf {
-                                                it.isNotBlank() && it != REASONING_DEFAULT_KEY
-                                            } ?: stringResource(R.string.reasoning_tier_default)
+                                            val tierDisplay = model.tierDisplayName()
                                             Text(
                                                 text = "${stringResource(R.string.reasoning_level)}: $tierDisplay",
                                                 style = MaterialTheme.typography.bodySmall,
@@ -1138,11 +1134,18 @@ fun ModelSelectorDialog(
 }
 
 @Composable
+fun ModelConfig.tierDisplayName(): String =
+    selectedTier?.takeIf { it.isNotBlank() && it != REASONING_DEFAULT_KEY }
+        ?: stringResource(R.string.reasoning_tier_default)
+
+fun ModelConfig.isTierDefault(): Boolean =
+    selectedTier.isNullOrBlank() || selectedTier == REASONING_DEFAULT_KEY
+
+@Composable
 fun ReasoningTierSelectorDialog(
     model: ModelConfig, vibrator: Vibrator, onDismiss: () -> Unit, onSelectTier: (String?) -> Unit
 ) {
-    val isDefaultSelected =
-        model.selectedTier.isNullOrBlank() || model.selectedTier == REASONING_DEFAULT_KEY
+    val isDefaultSelected = model.isTierDefault()
     val scrollState = rememberScrollState()
 
     AlertDialog(

@@ -63,12 +63,6 @@ fun repairXY(x: Float, y: Float, fn: String): Position {
     return Position(x, y)
 }
 
-private suspend fun ensureInputControlClient(context: Context) {
-    if (InputControlUtils.getClient()?.isAlive != true) {
-        InputControlUtils.init(context)
-    }
-}
-
 private fun CapturedLayout.visibleText(): String =
     elements.asSequence().filter { !it.isOut }.joinToString("\n") { it.rendered }
 
@@ -498,7 +492,7 @@ suspend fun sendKeyCodes(context: Context, keyCodes: IntArray, displayId: Int? =
             ShellExecutor.getInstance()
                 .execute("input keycombination ${keyCodes.joinToString(" ")}")
         } else {
-            ensureInputControlClient(context)
+            InputControlUtils.init(context)
             InputControlUtils.pressKeyCombo(keyCodes, 0)
         }
     } else {
@@ -522,7 +516,7 @@ suspend fun getClipboard(context: Context): String {
         }
     }
     if (localText != null) return localText
-    ensureInputControlClient(context)
+    InputControlUtils.init(context)
     return withContext(Dispatchers.IO) {
         InputControlUtils.getClipboardText()
     } ?: ""
@@ -541,7 +535,7 @@ suspend fun setClipboard(context: Context, text: String) {
         }
     }
     if (!localOk) {
-        ensureInputControlClient(context)
+        InputControlUtils.init(context)
         withContext(Dispatchers.IO) {
             InputControlUtils.setClipboardText(text)
         }

@@ -39,12 +39,10 @@ data class ChatMessage(
     val role: Role,
     val text: String = "",
     val reasoningContent: String? = null,
-    val accessibilityReadable: Boolean? = null,
     val inlineImages: List<InlineImageItem> = emptyList(),
     val toolCalls: List<ToolCall> = emptyList(),
     val toolCallId: String? = null,
-    val status: Status = Status.DONE,
-    val createdAt: Long = System.currentTimeMillis()
+    val status: Status = Status.DONE
 )
 
 @Entity(tableName = "messages", indices = [Index(value = ["sessionId", "parentId"])])
@@ -69,11 +67,11 @@ fun ChatMessage.toEntity(sid: Long) = MessageEntity(
     role.name,
     text,
     reasoningContent,
-    accessibilityReadable,
+    null,
     toolCalls.takeIf { it.isNotEmpty() }?.let { sharedGson.toJson(it) },
     toolCallId,
     status.name,
-    createdAt
+    System.currentTimeMillis()
 )
 
 fun MessageEntity.toModel() = ChatMessage(
@@ -82,13 +80,11 @@ fun MessageEntity.toModel() = ChatMessage(
     role = Role.valueOf(role),
     text = text,
     reasoningContent = reasoningContent,
-    accessibilityReadable = accessibilityReadable,
     inlineImages = emptyList(),
     toolCalls = toolCallsJson?.let { sharedGson.fromJson(it, Array<ToolCall>::class.java).toList() }
         ?: emptyList(),
     toolCallId = toolCallId,
-    status = Status.valueOf(status),
-    createdAt = createdAt)
+    status = Status.valueOf(status))
 
 data class SessionFirstMessage(
     val sessionId: Long, val text: String
@@ -122,15 +118,7 @@ interface MessageDao {
 
     /** 每个会话活跃分支的首条用户消息 */
     @Query(
-        "WITH RECURSIVE chain AS (" +
-                "SELECT m.sessionId AS sessionId, m.parentId AS parentId, m.text AS text, m.role AS role " +
-                "FROM messages m " +
-                "WHERE m.id = (SELECT MAX(id) FROM messages WHERE sessionId = m.sessionId) " +
-                "UNION ALL " +
-                "SELECT c.sessionId, m.parentId, m.text, m.role " +
-                "FROM chain c INNER JOIN messages m ON m.id = c.parentId" +
-                ") " +
-                "SELECT sessionId, text FROM chain WHERE parentId = 0 AND role = 'USER'"
+        "WITH RECURSIVE chain AS (" + "SELECT m.sessionId AS sessionId, m.parentId AS parentId, m.text AS text, m.role AS role " + "FROM messages m " + "WHERE m.id = (SELECT MAX(id) FROM messages WHERE sessionId = m.sessionId) " + "UNION ALL " + "SELECT c.sessionId, m.parentId, m.text, m.role " + "FROM chain c INNER JOIN messages m ON m.id = c.parentId" + ") " + "SELECT sessionId, text FROM chain WHERE parentId = 0 AND role = 'USER'"
     )
     suspend fun allSessionFirstUserMessages(): List<SessionFirstMessage>
 

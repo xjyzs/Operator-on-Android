@@ -180,9 +180,7 @@ Today: ${LocalDate.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd (EEE)", 
             )
             ChatRepository.update(id, persist = true) {
                 it.copy(
-                    text = userText + captured.uiText,
-                    inlineImages = listOfNotNull(captured.image),
-                    accessibilityReadable = captured.accessibilityReadable
+                    text = userText + captured.uiText, inlineImages = listOfNotNull(captured.image)
                 )
             }
             return
@@ -203,9 +201,7 @@ Today: ${LocalDate.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd (EEE)", 
         ChatRepository.update(mergeId, persist = true) {
             val head = it.text.substringBefore("</user_task>") + "</user_task>\n"
             it.copy(
-                text = head + captured.uiText,
-                inlineImages = listOfNotNull(captured.image),
-                accessibilityReadable = captured.accessibilityReadable
+                text = head + captured.uiText, inlineImages = listOfNotNull(captured.image)
             )
         }
     }
@@ -559,13 +555,11 @@ Today: ${LocalDate.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd (EEE)", 
 
                                 val extraObsNote = if (eo.observeCalled) {
                                     observeUsed = true
-                                    needFallbackUserMessage = false
                                     null
                                 } else if (observeUsed) {
                                     val captured =
                                         captureScreenObservation(sessionUsesVirtualDisplay)
                                     if (captured.image != null) collectedImages += captured.image
-                                    needFallbackUserMessage = false
                                     formatObservationToolNote(
                                         captured.uiText, captured.image != null
                                     ).takeIf { it.isNotEmpty() }
@@ -718,7 +712,7 @@ internal fun formatScreenLayout(
 }
 
 internal data class ScreenCaptureResult(
-    val uiText: String, val image: InlineImageItem?, val accessibilityReadable: Boolean
+    val uiText: String, val image: InlineImageItem?
 )
 
 internal suspend fun captureScreenObservation(
@@ -747,7 +741,7 @@ internal suspend fun captureScreenObservation(
         val uiText = formatScreenLayout(
             appName = "no app started", layout = MESSAGE_USING_LAUNCH, toasts = toasts
         )
-        return ScreenCaptureResult(uiText = uiText, image = null, accessibilityReadable = true)
+        return ScreenCaptureResult(uiText = uiText, image = null)
     }
 
     val currentApp = getAppName(currentAppPackageName)
@@ -761,7 +755,6 @@ internal suspend fun captureScreenObservation(
     val formatted = if (captured != null) {
         AgentController.uiTreeTracker.format(captured, currentAppPackageName, uiMode)
     } else null
-    val accessibilityReadable = captured?.accessibilityReadable ?: true
     val toasts = FloatingWindowService.consumeToasts()
     val curImage = base64.takeIf { it.isNotEmpty() }
     val warning = ActionFeedback.analyze(curImage, marker) { screenshot(virtualDisplayId) }
@@ -775,8 +768,6 @@ internal suspend fun captureScreenObservation(
     )
     val imageItem =
         curImage?.let { InlineImageItem(dataUrl = it, marker = marker, drawRuler = ruler) }
-    return ScreenCaptureResult(
-        uiText = uiText, image = imageItem, accessibilityReadable = accessibilityReadable
-    )
+    return ScreenCaptureResult(uiText = uiText, image = imageItem)
 }
 

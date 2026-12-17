@@ -325,7 +325,7 @@ fun UserItem(
                     tint = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Text(
-                    stringResource(R.string.screen_layout_length, parsed.screenLayout.length),
+                    stringResource(R.string.screen_layout),
                     style = style,
                     fontFamily = FontFamily.Monospace,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,

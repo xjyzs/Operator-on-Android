@@ -53,9 +53,7 @@ object UidTrafficMonitor {
         }
     }
 
-    private data class DumpQueryResult(
-        val foundMapSection: Boolean, val rxBytes: Long, val txBytes: Long
-    )
+    private data class DumpQueryResult(val foundMapSection: Boolean, val rxBytes: Long)
 
     private fun isAppUidStatsHeader(trimmed: String): Boolean {
         if (!trimmed.startsWith("mAppUidStatsMap:")) return false
@@ -67,7 +65,7 @@ object UidTrafficMonitor {
     private fun queryUidFromService(
         serviceName: String, args: Array<String>, targetUid: Int
     ): DumpQueryResult {
-        val binder = getServiceBinder(serviceName) ?: return DumpQueryResult(false, 0L, 0L)
+        val binder = getServiceBinder(serviceName) ?: return DumpQueryResult(false, 0L)
 
         val pipe = ParcelFileDescriptor.createPipe()
         val readFd = pipe[0]
@@ -76,7 +74,6 @@ object UidTrafficMonitor {
         val future = ioExecutor.submit<DumpQueryResult> {
             var foundMapSection = false
             var rxBytes = 0L
-            var txBytes = 0L
             try {
                 BufferedReader(InputStreamReader(ParcelFileDescriptor.AutoCloseInputStream(readFd))).use { reader ->
                     var inAppUidStats = false
@@ -106,16 +103,13 @@ object UidTrafficMonitor {
                             val uid = parts[0].removeSuffix(":").toIntOrNull()
                             if (uid == targetUid) {
                                 rxBytes = parts[1].toLongOrNull() ?: 0L
-                                if (parts.size >= 4) {
-                                    txBytes = parts[3].toLongOrNull() ?: 0L
-                                }
                             }
                         }
                     }
                 }
             } catch (_: Exception) {
             }
-            DumpQueryResult(foundMapSection, rxBytes, txBytes)
+            DumpQueryResult(foundMapSection, rxBytes)
         }
 
         try {
@@ -129,21 +123,21 @@ object UidTrafficMonitor {
             future.get(3, TimeUnit.SECONDS)
         } catch (_: Exception) {
             future.cancel(true)
-            DumpQueryResult(false, 0L, 0L)
+            DumpQueryResult(false, 0L)
         }
     }
 
     /**
-     * 读取指定 UID 当前的累计收发字节数 [rxBytes, txBytes]
+     * 读取指定 UID 当前的累计下载字节数
      */
-    fun getUidTraffic(targetUid: Int): LongArray {
+    fun getUidRxBytes(targetUid: Int): Long {
         for (source in getCandidateSources()) {
             val result = queryUidFromService(source.first, source.second, targetUid)
             if (result.foundMapSection) {
                 if (cachedSource == null) {
                     cachedSource = source
                 }
-                return longArrayOf(result.rxBytes, result.txBytes)
+                return result.rxBytes
             }
         }
 
@@ -154,16 +148,11 @@ object UidTrafficMonitor {
                 val result = queryUidFromService(source.first, source.second, targetUid)
                 if (result.foundMapSection) {
                     cachedSource = source
-                    return longArrayOf(result.rxBytes, result.txBytes)
+                    return result.rxBytes
                 }
             }
         }
 
-        return longArrayOf(0L, 0L)
+        return 0L
     }
-
-    /**
-     * 读取指定 UID 当前的累计下载字节数
-     */
-    fun getUidRxBytes(targetUid: Int): Long = getUidTraffic(targetUid)[0]
 }

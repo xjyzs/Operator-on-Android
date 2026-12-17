@@ -201,61 +201,6 @@ class FloatingWindowService : AccessibilityService() {
             return total
         }
 
-        internal suspend fun verifyAutoInputInternal(
-            text: String,
-            beforePkg: String,
-            ignoreBeforeLayout: Boolean,
-            beforeLayout: CapturedLayout?,
-            beforeScreenshot: String,
-            attempted: Boolean,
-            waitForStable: suspend (String) -> Unit,
-            getAfterPkg: suspend () -> String,
-            isIgnoreLayout: (String) -> Boolean,
-            captureAfterLayout: suspend () -> CapturedLayout,
-            captureAfterScreenshot: suspend () -> String,
-            decodeThumb: suspend (String) -> Thumb?,
-            hasVisualChange: suspend (Thumb?, String) -> Boolean,
-            delayMs: suspend (Long) -> Unit = { delay(it.milliseconds) }
-        ): Boolean {
-            val (prefix, suffix) = extractQueryAffixes(text)
-            val beforePrefixCount = countOccurrencesInLayout(beforeLayout, prefix)
-            val beforeSuffixCount = countOccurrencesInLayout(beforeLayout, suffix)
-
-            waitForStable(beforePkg)
-            val afterPkg = getAfterPkg()
-            val ignoreAfterLayout = isIgnoreLayout(afterPkg)
-
-            if (!ignoreBeforeLayout && !ignoreAfterLayout && beforeLayout?.errorText == null && (prefix.isNotEmpty() || suffix.isNotEmpty())) {
-                val afterLayout = captureAfterLayout()
-                if (afterLayout.errorText == null) {
-                    val afterPrefixCount = countOccurrencesInLayout(afterLayout, prefix)
-                    val afterSuffixCount = countOccurrencesInLayout(afterLayout, suffix)
-                    if ((prefix.isNotEmpty() && afterPrefixCount > beforePrefixCount) || (suffix.isNotEmpty() && afterSuffixCount > beforeSuffixCount)) {
-                        return true
-                    }
-                }
-            }
-
-            val beforeThumb = decodeThumb(beforeScreenshot)
-            if (beforeThumb == null) {
-                return attempted
-            }
-
-            var changed = false
-            for (attempt in 0 until 5) {
-                if (attempt > 0) delayMs(100L)
-                val afterScreenshot = captureAfterScreenshot()
-                changed = hasVisualChange(beforeThumb, afterScreenshot)
-                if (changed) break
-            }
-
-            if (changed) {
-                return true
-            }
-
-            uiError("type", "No screen change detected after input", "Tap the text field first.")
-        }
-
         suspend fun performAutoInput(
             text: String, displayId: Int = 0, clear: Boolean = true
         ): Boolean {
@@ -397,30 +342,66 @@ class FloatingWindowService : AccessibilityService() {
 
         val attempted = tryInputText(text, targetDisplayId, clear)
 
-        return verifyAutoInputInternal(
+        return verifyAutoInput(
             text = text,
+            targetDisplayId = targetDisplayId,
             beforePkg = beforePkg,
             ignoreBeforeLayout = ignoreBeforeLayout,
             beforeLayout = beforeLayout,
             beforeScreenshot = beforeScreenshot,
-            attempted = attempted,
-            waitForStable = { pkg -> CPUFreq.waitForPageStable(packageName = pkg) },
-            getAfterPkg = { getCurrentPkg(targetDisplayId) },
-            isIgnoreLayout = { pkg -> SharedState.isIgnoreAppLayout(pkg) },
-            captureAfterLayout = {
-                withContext(Dispatchers.IO) {
-                    captureRawLayout(targetDisplayId, cutLongTxt = false)
-                }
-            },
-            captureAfterScreenshot = { screenshot(targetDisplayId) },
-            decodeThumb = { dataUrl ->
-                withContext(Dispatchers.Default) { ActionFeedback.decodeThumb(dataUrl) }
-            },
-            hasVisualChange = { beforeThumb, afterScreenshot ->
-                withContext(Dispatchers.Default) {
-                    ActionFeedback.hasVisualChange(beforeThumb, afterScreenshot)
-                }
-            })
+            attempted = attempted
+        )
+    }
+
+    private suspend fun verifyAutoInput(
+        text: String,
+        targetDisplayId: Int,
+        beforePkg: String,
+        ignoreBeforeLayout: Boolean,
+        beforeLayout: CapturedLayout?,
+        beforeScreenshot: String,
+        attempted: Boolean
+    ): Boolean {
+        val (prefix, suffix) = extractQueryAffixes(text)
+        val beforePrefixCount = countOccurrencesInLayout(beforeLayout, prefix)
+        val beforeSuffixCount = countOccurrencesInLayout(beforeLayout, suffix)
+
+        CPUFreq.waitForPageStable(packageName = beforePkg)
+        val afterPkg = getCurrentPkg(targetDisplayId)
+        val ignoreAfterLayout = SharedState.isIgnoreAppLayout(afterPkg)
+
+        if (!ignoreBeforeLayout && !ignoreAfterLayout && (prefix.isNotEmpty() || suffix.isNotEmpty())) {
+            val afterLayout = withContext(Dispatchers.IO) {
+                captureRawLayout(targetDisplayId, cutLongTxt = false)
+            }
+            val afterPrefixCount = countOccurrencesInLayout(afterLayout, prefix)
+            val afterSuffixCount = countOccurrencesInLayout(afterLayout, suffix)
+            if ((prefix.isNotEmpty() && afterPrefixCount > beforePrefixCount) || (suffix.isNotEmpty() && afterSuffixCount > beforeSuffixCount)) {
+                return true
+            }
+        }
+
+        val beforeThumb =
+            withContext(Dispatchers.Default) { ActionFeedback.decodeThumb(beforeScreenshot) }
+        if (beforeThumb == null) {
+            return attempted
+        }
+
+        var changed = false
+        for (attempt in 0 until 5) {
+            if (attempt > 0) delay(100.milliseconds)
+            val afterScreenshot = screenshot(targetDisplayId)
+            changed = withContext(Dispatchers.Default) {
+                ActionFeedback.hasVisualChange(beforeThumb, afterScreenshot)
+            }
+            if (changed) break
+        }
+
+        if (changed) {
+            return true
+        }
+
+        uiError("type", "No screen change detected after input", "Tap the text field first.")
     }
 
     private suspend fun tryInputText(text: String, targetDisplayId: Int, clear: Boolean): Boolean {

@@ -72,20 +72,19 @@ import androidx.navigation3.ui.NavDisplay
 import androidx.navigationevent.compose.NavigationBackHandler
 import androidx.navigationevent.compose.NavigationEventState
 import androidx.navigationevent.compose.rememberNavigationEventState
-import com.xjyzs.operator.ui.animation.predictiveback.ScalePredictiveBackAnimation
-import com.xjyzs.operator.ui.navigation.rememberNavigator
-import com.xjyzs.operator.ui.viewmodel.PredictiveBackExitDirection
 import com.xjyzs.operator.ui.ProviderEditScreen
 import com.xjyzs.operator.ui.ProviderListScreen
+import com.xjyzs.operator.ui.animation.predictiveback.ScalePredictiveBackAnimation
+import com.xjyzs.operator.ui.navigation.rememberNavigator
 import com.xjyzs.operator.ui.theme.OperatorTheme
+import com.xjyzs.operator.ui.viewmodel.PredictiveBackExitDirection
 import com.xjyzs.operator.utils.clickVibrate
 import com.xjyzs.operator.utils.data.ModelConfigRepository
 import com.xjyzs.operator.utils.data.SharedState
-import com.xjyzs.operator.utils.getCachedInstalledApps
-import com.xjyzs.operator.utils.getInstalledApps
 import com.xjyzs.operator.utils.getVibrator
 import com.xjyzs.operator.utils.openAdbKeyboardDownload
 import com.xjyzs.operator.utils.preloadAppsInBackground
+import com.xjyzs.operator.utils.rememberInstalledAppsForDialog
 import com.xjyzs.operator.utils.ui.AppSelectorDialog
 import com.xjyzs.operator.utils.ui.CardEntry
 import com.xjyzs.operator.utils.ui.SmallTitle
@@ -223,8 +222,7 @@ private fun ConfigMainScreen(
     val lifecycleOwner = LocalLifecycleOwner.current
     val scrollState = rememberScrollState()
     var showAppSelector by remember { mutableStateOf(false) }
-    var installedApps by remember { mutableStateOf(getCachedInstalledApps(context).orEmpty()) }
-    var isLoadingApps by remember { mutableStateOf(false) }
+    val [installedApps, isLoadingApps] = rememberInstalledAppsForDialog(showAppSelector)
     val apiPref = remember { context.getSharedPreferences("api", Context.MODE_PRIVATE) }
     val usesVirtualDisplay by SharedState.usesVirtualDisplay.collectAsStateWithLifecycle()
     val modelsData by ModelConfigRepository.data.collectAsStateWithLifecycle()
@@ -402,18 +400,6 @@ private fun ConfigMainScreen(
                 Looper.myQueue().addIdleHandler {
                     preloadAppsInBackground(appContext, includeAiApps = false)
                     false
-                }
-            }
-            LaunchedEffect(showAppSelector) {
-                if (showAppSelector) {
-                    val cached = getCachedInstalledApps(context)
-                    if (cached != null) {
-                        installedApps = cached
-                    } else {
-                        isLoadingApps = installedApps.isEmpty()
-                        installedApps = getInstalledApps(context)
-                        isLoadingApps = false
-                    }
                 }
             }
             if (showAppSelector) {

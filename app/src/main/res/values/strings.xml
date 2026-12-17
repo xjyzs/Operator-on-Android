@@ -48,7 +48,7 @@
     <string name="no_matching_models">没有匹配的模型</string>
     <string name="remote_management">远程管理</string>
     <string name="access_url_title">访问地址</string>
-    <string name="screen_layout_length">屏幕布局 长度%d</string>
+    <string name="screen_layout">屏幕布局</string>
     
     <!-- ConfigActivity -->
     <string name="general_section">通用</string>

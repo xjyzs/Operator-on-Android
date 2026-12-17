@@ -28,6 +28,8 @@ import androidx.core.graphics.createBitmap
 import com.xjyzs.operator.IInputControl
 import com.xjyzs.operator.remote.utils.UidTrafficMonitor
 import java.io.ByteArrayOutputStream
+import java.lang.reflect.Field
+import java.lang.reflect.Method
 import kotlin.system.exitProcess
 
 class InputControlService(
@@ -403,31 +405,38 @@ class InputControlService(
         )
     }
 
+    private val injectInputEventMethod: Method? by lazy {
+        inputManagerInstance.javaClass.methods.firstOrNull {
+            it.name == "injectInputEvent" && it.parameterTypes.size == 2
+        }?.apply { isAccessible = true }
+    }
+
+    private val setDisplayIdMethod: Method? by lazy {
+        runCatching {
+            InputEvent::class.java.getDeclaredMethod("setDisplayId", Int::class.javaPrimitiveType)
+                .apply { isAccessible = true }
+        }.getOrNull()
+    }
+
+    private val mDisplayIdField: Field? by lazy {
+        runCatching {
+            InputEvent::class.java.getDeclaredField("mDisplayId").apply { isAccessible = true }
+        }.getOrNull()
+    }
+
     private fun doInject(event: InputEvent, displayId: Int) {
         trySetDisplayId(event, displayId)
-        runCatching {
-            val method = inputManagerInstance.javaClass.methods.firstOrNull {
-                it.name == "injectInputEvent" && it.parameterTypes.size == 2
-            } ?: throw NoSuchMethodException("未找到 injectInputEvent 方法")
-
-            method.isAccessible = true
-            method.invoke(inputManagerInstance, event, INJECT_MODE_WAIT_FOR_RESULT)
-        }.onFailure {
-            it.printStackTrace()
-        }
+        val method = injectInputEventMethod ?: return
+        runCatching { method.invoke(inputManagerInstance, event, INJECT_MODE_WAIT_FOR_RESULT) }
+            .onFailure { it.printStackTrace() }
     }
 
     @SuppressLint("BlockedPrivateApi")
     private fun trySetDisplayId(event: InputEvent, displayId: Int) {
-        runCatching {
-            InputEvent::class.java.getDeclaredMethod("setDisplayId", Int::class.javaPrimitiveType)
-                .apply { isAccessible = true }.invoke(event, displayId)
-            return
-        }
-        runCatching {
-            InputEvent::class.java.getDeclaredField("mDisplayId").apply { isAccessible = true }
-                .setInt(event, displayId)
-        }
+        val method = setDisplayIdMethod
+        if (method != null && runCatching { method.invoke(event, displayId) }.isSuccess) return
+        val field = mDisplayIdField ?: return
+        runCatching { field.setInt(event, displayId) }
     }
 
     override fun moveAppToDisplay(packageName: String, displayId: Int) {
@@ -478,11 +487,6 @@ class InputControlService(
         } catch (e: Exception) {
             e.printStackTrace()
         }
-    }
-
-    override fun setSize(width: Int, height: Int) {
-        this.width = width
-        this.height = height
     }
 
     private fun getLaunchIntentWithoutContext(
@@ -631,8 +635,8 @@ class InputControlService(
     }
 
     private fun resolveCaptureSize(displayId: Int): Pair<Int, Int> {
+        getDisplayLogicalSize(displayId)?.let { return it }
         if (displayId > 0) {
-            getDisplayLogicalSize(displayId)?.let { return it }
             vdController.getSize(displayId)?.let { return it }
         }
         return width to height

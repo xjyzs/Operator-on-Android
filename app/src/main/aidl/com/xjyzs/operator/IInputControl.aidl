@@ -16,7 +16,6 @@ interface IInputControl {
     int createVirtualDisplay(in Surface surface, int width, int height, int densityDpi);
     void setVirtualDisplaySurface(int displayId, in Surface surface);
     void moveAppToDisplay(String packageName, int displayId);
-    void setSize(int width, int height);
     ParcelFileDescriptor captureScreen(int displayId);
     void releaseVirtualDisplay(int displayId);
 
