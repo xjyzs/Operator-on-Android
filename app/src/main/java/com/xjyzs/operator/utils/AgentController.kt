@@ -36,6 +36,7 @@ import com.xjyzs.operator.utils.execute.formatObservationToolNote
 import com.xjyzs.operator.utils.execute.getAppName
 import com.xjyzs.operator.utils.execute.getCurrentPkgOrNull
 import com.xjyzs.operator.utils.execute.getDefaultLauncherPackage
+import com.xjyzs.operator.utils.execute.getLayoutAwaitingWebViewContent
 import com.xjyzs.operator.utils.execute.lastMarker
 import com.xjyzs.operator.utils.execute.screenshot
 import kotlinx.coroutines.CancellationException
@@ -746,9 +747,7 @@ internal suspend fun captureScreenObservation(
 
     val currentApp = getAppName(currentAppPackageName)
     val captured = if (uiMode != UIMode.NONE) {
-        withContext(Dispatchers.IO) {
-            FloatingWindowService.getRawLayout(virtualDisplayId, currentAppPackageName)
-        }
+        getLayoutAwaitingWebViewContent(virtualDisplayId, currentAppPackageName)
     } else null
     val base64 = if (returnScreenshot) screenshot(virtualDisplayId) else ""
 

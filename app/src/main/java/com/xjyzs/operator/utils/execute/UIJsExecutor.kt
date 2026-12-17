@@ -24,7 +24,6 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.withContext
 import kotlin.math.roundToLong
 import kotlin.random.Random.Default.nextLong
 import kotlin.time.Duration.Companion.milliseconds
@@ -119,9 +118,7 @@ class DeviceUiActionDriver(
     override suspend fun resolveNodeTarget(id: Int, refresh: Boolean): ResolvedNode {
         val target = if (refresh) {
             val pkg = getCurrentPkg(displayId)
-            val raw = withContext(Dispatchers.IO) {
-                FloatingWindowService.getRawLayout(displayId, pkg)
-            }
+            val raw = getLayoutAwaitingWebViewContent(displayId, pkg)
             if (AgentController.uiTreeTracker.isKnownId(id, pkg)) {
                 AgentController.uiTreeTracker.refresh(raw, pkg)
                 AgentController.uiTreeTracker.resolveTargetDetail(id)
@@ -145,9 +142,7 @@ class DeviceUiActionDriver(
         if (currentAppPackageName == null || currentAppPackageName == "com.xjyzs.operator" || currentAppPackageName == currentHomePackage) {
             return
         }
-        val raw = withContext(Dispatchers.IO) {
-            FloatingWindowService.getRawLayout(displayId, currentAppPackageName)
-        }
+        val raw = getLayoutAwaitingWebViewContent(displayId, currentAppPackageName)
         AgentController.uiTreeTracker.refresh(raw, currentAppPackageName)
     }
 

@@ -38,6 +38,7 @@ private const val MIN_POLL_INTERVAL_MS = 250L
 private const val MAX_POLL_INTERVAL_MS = 1200L
 private const val UNREADABLE_RETRY_COUNT = 3
 private const val UNREADABLE_RETRY_DELAY_MS = 200L
+private const val WEBVIEW_CONTENT_MAX_WAIT_MS = 8_000L
 private const val SWIPE_TO_EDGE_STOP_RATIO = 0.2f
 
 // 采用 0-999 坐标
@@ -601,6 +602,39 @@ internal suspend fun waitInternal(
             (fetchCostMs * 2).coerceIn(MIN_POLL_INTERVAL_MS, MAX_POLL_INTERVAL_MS)
         delayMs(min(adaptiveIntervalMs, remainingMs))
     }
+}
+
+internal suspend fun getLayoutAwaitingWebViewContent(
+    displayId: Int?,
+    packageName: String,
+    cutLongTxt: Boolean = true,
+    maxWaitMs: Long = WEBVIEW_CONTENT_MAX_WAIT_MS,
+    nowMs: () -> Long = { System.nanoTime() / 1_000_000L },
+    delayMs: suspend (Long) -> Unit = { delay(it.milliseconds) }
+): CapturedLayout {
+    val totalMs = maxWaitMs.coerceIn(0L, 0x3f3f3f3fL)
+    val startMs = nowMs()
+    var lastFetchCostMs = 0L
+    suspend fun fetch(): CapturedLayout {
+        val fetchStartMs = nowMs()
+        val raw = withContext(Dispatchers.IO) {
+            FloatingWindowService.getRawLayout(displayId, packageName, cutLongTxt)
+        }
+        lastFetchCostMs = (nowMs() - fetchStartMs).coerceAtLeast(0L)
+        return raw
+    }
+
+    var raw = fetch()
+    while (raw.hasEmptyWebView) {
+        currentCoroutineContext().ensureActive()
+        val remainingMs = totalMs - (nowMs() - startMs).coerceAtLeast(0L)
+        if (remainingMs <= 0L) break
+        val adaptiveIntervalMs =
+            (lastFetchCostMs * 2).coerceIn(MIN_POLL_INTERVAL_MS, MAX_POLL_INTERVAL_MS)
+        delayMs(min(adaptiveIntervalMs, remainingMs))
+        raw = fetch()
+    }
+    return raw
 }
 
 suspend fun waitForViewGone(view: View) {

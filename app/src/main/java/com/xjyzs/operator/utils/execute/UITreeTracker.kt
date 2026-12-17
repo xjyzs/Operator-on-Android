@@ -41,7 +41,7 @@ data class UIElement(
 }
 
 data class CapturedLayout(
-    val elements: List<UIElement>, val accessibilityReadable: Boolean
+    val elements: List<UIElement>, val accessibilityReadable: Boolean, val hasEmptyWebView: Boolean = false
 )
 
 data class TrackedElement(

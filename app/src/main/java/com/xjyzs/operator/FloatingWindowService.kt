@@ -48,7 +48,6 @@ import com.xjyzs.operator.utils.data.SharedState
 import com.xjyzs.operator.utils.execute.ActionFeedback
 import com.xjyzs.operator.utils.execute.CPUFreq
 import com.xjyzs.operator.utils.execute.CapturedLayout
-import com.xjyzs.operator.utils.execute.Thumb
 import com.xjyzs.operator.utils.execute.UIElement
 import com.xjyzs.operator.utils.execute.ensureAppsInit
 import com.xjyzs.operator.utils.execute.getAppName
@@ -727,6 +726,7 @@ class FloatingWindowService : AccessibilityService() {
             recycleCompat(rootNode)
         } ?: return CapturedLayout(emptyList(), false)
 
+        val hasEmptyWebView = tree.hasEmptyWebView()
         val minPx = (4 * resources.displayMetrics.density).toInt().coerceAtLeast(3)
         val elements = extractElements(tree, width, height, minPx, cutLongTxt)
         val uiElements = elements.map { e ->
@@ -760,7 +760,7 @@ class FloatingWindowService : AccessibilityService() {
             )
         }
         return CapturedLayout(
-            uiElements, checkAccessibilityReadable(elements, w, h)
+            uiElements, checkAccessibilityReadable(elements, w, h), hasEmptyWebView
         )
     }
 
@@ -1033,6 +1033,19 @@ class FloatingWindowService : AccessibilityService() {
 
     private fun hasReadableText(s: String): Boolean = s.any {
         !it.isWhitespace() && it != '\u200B' && it != '\u200C' && it != '\u200D' && it != '\uFEFF' && it != '\uFFFC'
+    }
+
+    private fun isWebViewClass(cls: String): Boolean =
+        cls == "android.webkit.WebView" || cls.endsWith(".WebView")
+
+    private fun webViewHasContent(n: UiNode): Boolean {
+        if (hasReadableText(n.label)) return true
+        return n.children.any { webViewHasContent(it) }
+    }
+
+    private fun UiNode.hasEmptyWebView(): Boolean {
+        if (isWebViewClass(className) && !webViewHasContent(this)) return true
+        return children.any { it.hasEmptyWebView() }
     }
 
     private fun ownLabel(n: AccessibilityNodeInfo, cutLongTxt: Boolean): String {
