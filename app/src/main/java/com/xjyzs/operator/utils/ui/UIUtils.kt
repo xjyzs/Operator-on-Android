@@ -425,7 +425,7 @@ fun ToolCallItem(call: ToolCall, result: String?, isMainScreen: Boolean = false)
                     tint = MaterialTheme.colorScheme.error
                 )
 
-                result == "skipped" -> Text(
+                result == "interrupted by user" -> Text(
                     "–", color = MaterialTheme.colorScheme.onSurfaceVariant, style = style
                 )
 

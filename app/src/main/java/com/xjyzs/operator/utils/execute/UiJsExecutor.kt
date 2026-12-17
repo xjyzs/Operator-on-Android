@@ -118,19 +118,17 @@ class DeviceUiActionDriver(
     }
 
     override suspend fun resolveNodeTarget(id: Int, refresh: Boolean): ResolvedNode {
-        if (AgentController.uiTreeTracker.resolveTargetDetail(id) == null) {
-            uiError(
-                "tapNode",
-                "Node #$id not found in current <ui>",
-                "Check visible node IDs or call ui.observe()."
-            )
-        }
         val target = if (refresh) {
             val pkg = getCurrentPkg(displayId)
             val raw = withContext(Dispatchers.IO) {
                 FloatingWindowService.getRawLayout(displayId, pkg)
             }
-            AgentController.uiTreeTracker.resolveLiveTarget(id, raw, pkg)
+            if (raw.errorText == null && AgentController.uiTreeTracker.isKnownId(id, pkg)) {
+                AgentController.uiTreeTracker.refresh(raw, pkg)
+                AgentController.uiTreeTracker.resolveTargetDetail(id)
+            } else {
+                null
+            }
         } else {
             AgentController.uiTreeTracker.resolveTargetDetail(id)
         }
@@ -146,7 +144,6 @@ class DeviceUiActionDriver(
         ensureAppsInit(ctx)
         val currentHomePackage = getDefaultLauncherPackage(context = ctx)
         if (currentAppPackageName == null || currentAppPackageName == "com.xjyzs.operator" || currentAppPackageName == currentHomePackage) {
-            AgentController.uiTreeTracker.reset()
             return
         }
         val raw = withContext(Dispatchers.IO) {

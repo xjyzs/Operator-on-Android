@@ -774,7 +774,8 @@ class FloatingWindowService : AccessibilityService() {
                 treePath = e.treePath,
                 inScroll = e.inScroll,
                 scrollContainerId = e.scrollContainerId,
-                rowKey = e.rowKey
+                rowKey = e.rowKey,
+                uniqueId = e.uniqueId
             )
         }
         return CapturedLayout(
@@ -824,7 +825,8 @@ class FloatingWindowService : AccessibilityService() {
         val className: String = "",
         val childIndex: Int = 0,
         val inScroll: Boolean = false,
-        val rawScrollable: Boolean = false
+        val rawScrollable: Boolean = false,
+        val uniqueId: String = ""
     ) {
         val children = ArrayList<UiNode>(2)
         var parent: UiNode? = null
@@ -852,7 +854,8 @@ class FloatingWindowService : AccessibilityService() {
         var treePath: String = "",
         var inScroll: Boolean = false,
         var scrollContainerId: String = "",
-        var rowKey: String = ""
+        var rowKey: String = "",
+        var uniqueId: String = ""
     )
 
     private data class NodeFingerprintMeta(
@@ -942,6 +945,10 @@ class FloatingWindowService : AccessibilityService() {
 
         val rawScroll = scrollDirs(node)
         val resId = node.viewIdResourceName?.trim().orEmpty()
+        // API 33+：WebView（Chromium 140+）及部分自定义 provider 会为节点设置稳定 uniqueId
+        val uniqueId = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            node.uniqueId?.trim().orEmpty()
+        } else ""
         val u = UiNode(
             rect = rect,
             type = shortType(cls),
@@ -960,7 +967,8 @@ class FloatingWindowService : AccessibilityService() {
             className = cls,
             childIndex = childIndex,
             inScroll = inScroll,
-            rawScrollable = shortType(cls) == "Scroll" || rawScroll.isNotEmpty() || node.isScrollable
+            rawScrollable = shortType(cls) == "Scroll" || rawScroll.isNotEmpty() || node.isScrollable,
+            uniqueId = uniqueId
         ).also {
             it.parent = parent
             it.hasHint = hasHintOnly
@@ -1445,7 +1453,8 @@ class FloatingWindowService : AccessibilityService() {
                     treePath = meta.treePath,
                     inScroll = n.inScroll || meta.scrollContainerId.isNotEmpty(),
                     scrollContainerId = meta.scrollContainerId,
-                    rowKey = meta.rowKey
+                    rowKey = meta.rowKey,
+                    uniqueId = n.uniqueId
                 )
             )
         }
@@ -1727,6 +1736,7 @@ class FloatingWindowService : AccessibilityService() {
         if (prev.className.isEmpty() && e.className.isNotEmpty()) prev.className = e.className
         if (prev.treePath.isEmpty() && e.treePath.isNotEmpty()) prev.treePath = e.treePath
         if (prev.rowKey.isEmpty() && e.rowKey.isNotEmpty()) prev.rowKey = e.rowKey
+        if (prev.uniqueId.isEmpty() && e.uniqueId.isNotEmpty()) prev.uniqueId = e.uniqueId
         if (prev.scrollContainerId.isEmpty() && e.scrollContainerId.isNotEmpty()) {
             prev.scrollContainerId = e.scrollContainerId
             prev.inScroll = e.inScroll

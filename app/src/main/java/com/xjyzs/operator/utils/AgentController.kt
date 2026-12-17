@@ -110,6 +110,7 @@ Rules:
 - Input: keyboard/cursor may not appear; type directly after clicking field
 - If UI unchanged: scroll, refresh, retry, or adjust coords; never repeat identical clicks
 - After tapping according to the screenshot, check the crosshair's exact position. Try large movement if it is far from the target
+- Some apps may hide menus automatically. You may need to swipe to make them visible.
 - Browser: prefer system browser unless specified
 Today: ${LocalDate.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd (EEE)", Locale.ENGLISH))}"""
 
@@ -233,7 +234,6 @@ Today: ${LocalDate.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd (EEE)", 
             }
             lastMarker = null
             ActionFeedback.reset()
-            uiTreeTracker.reset()
             FloatingWindowService.clearToasts()
             appendUserMessage(text, UIMode.FULL, returnScreenshot = true, waitForStable = false)
             preparedBranchWithoutAppend = false
@@ -602,7 +602,7 @@ Today: ${LocalDate.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd (EEE)", 
         } finally {
             val missing = calls.filter { it.id !in answered }
             if (missing.isNotEmpty()) withContext(NonCancellable) {
-                missing.forEach { ChatRepository.append(toolMsg(it.id, "skipped")) }
+                missing.forEach { ChatRepository.append(toolMsg(it.id, "interrupted by user")) }
             }
         }
         return ToolOutcome(
@@ -742,9 +742,6 @@ internal suspend fun captureScreenObservation(
     val currentHomePackage = getDefaultLauncherPackage(context = SharedState.appContext)
 
     if (currentAppPackageName == null || currentAppPackageName == "com.xjyzs.operator" || currentAppPackageName == currentHomePackage) {
-        if (uiMode != UIMode.NONE) {
-            AgentController.uiTreeTracker.reset()
-        }
         ActionFeedback.analyze(null, null)
         val toasts = FloatingWindowService.consumeToasts()
         val uiText = formatScreenLayout(

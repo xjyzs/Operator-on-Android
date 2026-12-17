@@ -30,7 +30,8 @@ data class UIElement(
     val treePath: String = "",
     val inScroll: Boolean = false,
     val scrollContainerId: String = "",
-    val rowKey: String = ""
+    val rowKey: String = "",
+    val uniqueId: String = ""
 ) {
     val nWidth: Int get() = (nRight - nLeft).coerceAtLeast(0)
     val nHeight: Int get() = (nBottom - nTop).coerceAtLeast(0)
@@ -86,27 +87,13 @@ class UITreeTracker {
     }
 
     /**
-     * 根据当前最新屏幕布局解析 targetId 对应的实时元素位置与文本
-     * 不修改 prevElements / nextId / retiredByPackage
+     * id 是否可能被 tracker 在当前屏幕解析到：
+     * 当前追踪中（prevById），或存于当前包的 retired 缓存
      */
     @Synchronized
-    fun resolveLiveTarget(
-        targetId: Int, captured: CapturedLayout, packageName: String
-    ): ResolvedNode? {
-        if (captured.errorText != null) return null
-        if (prevPackage != null && prevPackage != packageName) return null
-        val curr = captured.elements
-        if (curr.isEmpty()) return null
-        val oldPrev = prevElements
-        val matchCurrToPrev = matchElements(oldPrev, curr)
-        for ((cIdx, pIdx) in matchCurrToPrev) {
-            if (oldPrev[pIdx].id == targetId) {
-                val el = curr[cIdx]
-                val preview = if (el.label.length > 15) "${el.label.take(14)}..." else el.label
-                return ResolvedNode(el.nx, el.ny, preview, el.label)
-            }
-        }
-        return null
+    fun isKnownId(id: Int, packageName: String): Boolean {
+        if (prevPackage == packageName && prevById.containsKey(id)) return true
+        return retiredByPackage[packageName]?.containsKey(id) == true
     }
 
     @Synchronized
@@ -121,8 +108,8 @@ class UITreeTracker {
         val hasHashPrefix = q.startsWith("#")
 
         val matches = ArrayList<Pair<Int, Int>>()
-        for ((id1, el) in prevElements) {
-            val id = id1 ?: continue
+        for ((id, el) in prevElements) {
+            val id = id ?: continue
             val segments = splitExactLabelSegments(el.label)
             val tier = if (exact) {
                 when {
@@ -200,7 +187,7 @@ class UITreeTracker {
         val hadEmitted = hasEmittedBaseline
         val wasRefreshedSinceEmit = needsEmittedRematch
 
-        val (newTracked, directMatchCurrToPrev) = assignTrackedElements(curr, packageName)
+        val [newTracked, directMatchCurrToPrev] = assignTrackedElements(curr, packageName)
 
         emittedElements = newTracked
         emittedPackage = packageName
@@ -443,6 +430,37 @@ class UITreeTracker {
     private fun rowElementKey(el: UIElement): String =
         "${el.rowKey}|${el.effectiveResId}|${el.treePath}"
 
+    private fun uidSet(elements: List<UIElement>): Set<String> {
+        val set = HashSet<String>(elements.size)
+        for (el in elements) {
+            if (el.uniqueId.isNotEmpty()) set.add(el.uniqueId)
+        }
+        return set
+    }
+
+    // uniqueId 相同的节点基本是同一节点，按索引顺序直接 1:1 配对
+    private fun preMatchByUid(
+        prevEls: List<UIElement>, curr: List<UIElement>
+    ): Map<Int, Int> {
+        val prevIdxByUid = HashMap<String, Int>(prevEls.size)
+        for (pIdx in prevEls.indices) {
+            val u = prevEls[pIdx].uniqueId
+            if (u.isNotEmpty() && !prevIdxByUid.containsKey(u)) prevIdxByUid[u] = pIdx
+        }
+        val result = HashMap<Int, Int>(minOf(prevEls.size, curr.size))
+        val usedPrev = BooleanArray(prevEls.size)
+        for (cIdx in curr.indices) {
+            val u = curr[cIdx].uniqueId
+            if (u.isEmpty()) continue
+            val pIdx = prevIdxByUid[u]
+            if (pIdx != null && !usedPrev[pIdx]) {
+                usedPrev[pIdx] = true
+                result[cIdx] = pIdx
+            }
+        }
+        return result
+    }
+
     private fun isTrivialLabel(label: String): Boolean = label.isEmpty() || label == "?"
 
     private fun hasConflictingResId(p: UIElement, c: UIElement): Boolean {
@@ -470,12 +488,35 @@ class UITreeTracker {
         val retiredList = retiredMap.entries.filter { it.key !in usedIds }
         if (retiredList.isEmpty()) return emptyMap()
 
-        for ((rIdx, entry) in retiredList.withIndex()) {
+        // uniqueId 预匹配：滑出视口再滑回来（WebView 虚拟化列表）按 id 直接恢复
+        val result = HashMap<Int, Int>()
+        val usedRetired = BooleanArray(retiredList.size)
+        val retiredIdxByUid = HashMap<String, Int>(retiredList.size)
+        for ([rIdx, entry] in retiredList.withIndex()) {
+            val u = entry.value.uniqueId
+            if (u.isNotEmpty() && !retiredIdxByUid.containsKey(u)) retiredIdxByUid[u] = rIdx
+        }
+        val uidMatchedCurr = BooleanArray(curr.size)
+        for (cIdx in curr.indices) {
+            if (cIdx in matchCurrToPrev) continue
+            val cEl = curr[cIdx]
+            if (!shouldAssignId(cEl)) continue
+            val u = cEl.uniqueId
+            if (u.isEmpty()) continue
+            val rIdx = retiredIdxByUid[u]
+            if (rIdx != null && !usedRetired[rIdx]) {
+                usedRetired[rIdx] = true
+                uidMatchedCurr[cIdx] = true
+                result[cIdx] = retiredList[rIdx].key
+            }
+        }
+
+        for ([rIdx, entry] in retiredList.withIndex()) {
             val rEl = entry.value
             val rTrivial = isTrivialLabel(rEl.label)
             val rResId = rEl.effectiveResId
             for (cIdx in curr.indices) {
-                if (cIdx in matchCurrToPrev) continue
+                if (cIdx in matchCurrToPrev || uidMatchedCurr[cIdx]) continue
                 val cEl = curr[cIdx]
                 if (!shouldAssignId(cEl)) continue
                 if (rEl.inScroll != cEl.inScroll) continue
@@ -564,12 +605,11 @@ class UITreeTracker {
                 }
             }
         }
-        if (candidates.isEmpty()) return emptyMap()
+        if (candidates.isEmpty()) return result
         candidates.sortByDescending { it.score }
 
-        val usedRetired = BooleanArray(retiredList.size)
         val usedCurr = BooleanArray(curr.size)
-        val result = HashMap<Int, Int>()
+        for (cIdx in result.keys) usedCurr[cIdx] = true
         for (cand in candidates) {
             if (usedRetired[cand.prevIdx] || usedCurr[cand.currIdx]) continue
             usedRetired[cand.prevIdx] = true
@@ -587,9 +627,19 @@ class UITreeTracker {
         prevResIdCounts: Map<String, Int>,
         currResIdCounts: Map<String, Int>,
         prevRowKeyCounts: Map<String, Int>,
-        currRowKeyCounts: Map<String, Int>
+        currRowKeyCounts: Map<String, Int>,
+        uidMatches: Map<Int, Int>
     ): Map<String, Pair<Int, Int>> {
         val votesByContainer = HashMap<String, MutableList<Pair<Int, Int>>>()
+        // uniqueId 相同的节点位移最可信，直接投票
+        for ((cIdx, pIdx) in uidMatches) {
+            val p = prevEls[pIdx]
+            val c = curr[cIdx]
+            if (!p.inScroll || !c.inScroll || p.isOut || c.isOut) continue
+            if (p.scrollContainerId != c.scrollContainerId) continue
+            val key = p.scrollContainerId.ifEmpty { DEFAULT_SCROLL_KEY }
+            votesByContainer.getOrPut(key) { ArrayList() }.add((c.nx - p.nx) to (c.ny - p.ny))
+        }
         for (p in prevEls) {
             if (!p.inScroll || p.isOut) continue
             val pTrivial = isTrivialLabel(p.label)
@@ -647,6 +697,18 @@ class UITreeTracker {
         val currResIdCounts = countResIds(curr)
         val prevRowKeyCounts = countRowElKeys(prevEls)
         val currRowKeyCounts = countRowElKeys(curr)
+        val prevUids = uidSet(prevEls)
+        val currUids = uidSet(curr)
+
+        // uniqueId 预匹配：同 id 直接固定，并作为最可靠的锚点（供 contextBonus 与位移估计使用）
+        val uidMatches = preMatchByUid(prevEls, curr)
+        val uidMatchedPrev = BooleanArray(prev.size)
+        val uidMatchedCurr = BooleanArray(curr.size)
+        for ((cIdx, pIdx) in uidMatches) {
+            uidMatchedPrev[pIdx] = true
+            uidMatchedCurr[cIdx] = true
+        }
+
         val scrollShifts = estimateScrollShifts(
             prevEls,
             curr,
@@ -655,14 +717,17 @@ class UITreeTracker {
             prevResIdCounts,
             currResIdCounts,
             prevRowKeyCounts,
-            currRowKeyCounts
+            currRowKeyCounts,
+            uidMatches
         )
 
         val candidates = ArrayList<CandidateMatch>()
         val existingPairKeys = HashSet<Long>()
         for (pIdx in prev.indices) {
+            if (uidMatchedPrev[pIdx]) continue
             val pEl = prev[pIdx].el
             for (cIdx in curr.indices) {
+                if (uidMatchedCurr[cIdx]) continue
                 val cEl = curr[cIdx]
                 val s = scoreMatch(
                     pEl,
@@ -673,7 +738,9 @@ class UITreeTracker {
                     currResIdCounts,
                     prevRowKeyCounts,
                     currRowKeyCounts,
-                    scrollShifts
+                    scrollShifts,
+                    prevUids,
+                    currUids
                 )
                 if (s > 0.0) {
                     val pRes = pEl.effectiveResId
@@ -694,6 +761,8 @@ class UITreeTracker {
         val anchorUsedPrev = BooleanArray(prev.size)
         val anchorUsedCurr = BooleanArray(curr.size)
         val anchors = ArrayList<Pair<Int, Int>>()
+        // uniqueId 相同的配对是最可靠的锚点，先行加入
+        for ((cIdx, pIdx) in uidMatches) anchors.add(pIdx to cIdx)
         for (cand in anchorCandidates) {
             if (anchorUsedPrev[cand.prevIdx] || anchorUsedCurr[cand.currIdx]) continue
             anchorUsedPrev[cand.prevIdx] = true
@@ -715,7 +784,7 @@ class UITreeTracker {
                 val dx = c.nx - p.nx
                 val dy = c.ny - p.ny
                 var best = 0.0
-                for ((pA, cA) in anchors) {
+                for ([pA, cA] in anchors) {
                     if (pA == pIdx && cA == cIdx) continue
                     val pAnchor = prevEls[pA]
                     val cAnchor = curr[cA]
@@ -745,9 +814,11 @@ class UITreeTracker {
 
             // 位移较大的同类型无文字图标（如横幅/键盘弹出或列表滑动），依附近锚点一致位移补全匹配
             for (pIdx in prevEls.indices) {
+                if (uidMatchedPrev[pIdx]) continue
                 val p = prevEls[pIdx]
                 if (!isTrivialLabel(p.label)) continue
                 for (cIdx in curr.indices) {
+                    if (uidMatchedCurr[cIdx]) continue
                     val key = (pIdx.toLong() shl 32) or (cIdx.toLong() and 0xffffffffL)
                     if (key in existingPairKeys) continue
                     val c = curr[cIdx]
@@ -760,7 +831,7 @@ class UITreeTracker {
                     val dx = c.nx - p.nx
                     val dy = c.ny - p.ny
                     var bestBonus = 0.0
-                    for ((pA, cA) in anchors) {
+                    for ([pA, cA] in anchors) {
                         if (abs(pIdx - pA) > 5 || abs(cIdx - cA) > 5) continue
                         val dxA = curr[cA].nx - prevEls[pA].nx
                         val dyA = curr[cA].ny - prevEls[pA].ny
@@ -777,17 +848,17 @@ class UITreeTracker {
         }
 
         val ungroupedAnchorShift = if (scrollShifts.isEmpty() && anchors.isNotEmpty()) {
-            val shifts = anchors.map { (pA, cA) ->
+            val shifts = anchors.map { [pA, cA] ->
                 (curr[cA].nx - prevEls[pA].nx) to (curr[cA].ny - prevEls[pA].ny)
             }.filter { abs(it.first) >= 80 || abs(it.second) >= 80 }
-            shifts.groupingBy { (dx, dy) -> (dx / 40) to (dy / 40) }.eachCount()
+            shifts.groupingBy { [dx, dy] -> (dx / 40) to (dy / 40) }.eachCount()
                 .maxByOrNull { it.value }?.let { entry ->
-                    shifts.first { (dx, dy) -> (dx / 40 to dy / 40) == entry.key }
+                    shifts.first { [dx, dy] -> (dx / 40 to dy / 40) == entry.key }
                 }
         } else null
 
         if (ungroupedAnchorShift != null) {
-            val (sdx, sdy) = ungroupedAnchorShift
+            val [sdx, sdy] = ungroupedAnchorShift
             candidates.removeAll { cand ->
                 val p = prevEls[cand.prevIdx]
                 val c = curr[cand.currIdx]
@@ -808,6 +879,12 @@ class UITreeTracker {
         val usedCurr = BooleanArray(curr.size)
         val currToPrev = HashMap<Int, Int>(minOf(prev.size, curr.size) * 2)
 
+        // uniqueId 预匹配先固定，不参与后续竞争
+        for ((cIdx, pIdx) in uidMatches) {
+            currToPrev[cIdx] = pIdx
+            usedPrev[pIdx] = true
+            usedCurr[cIdx] = true
+        }
         for (cand in candidates) {
             if (usedPrev[cand.prevIdx] || usedCurr[cand.currIdx]) continue
             usedPrev[cand.prevIdx] = true
@@ -826,8 +903,21 @@ class UITreeTracker {
         currResIdCounts: Map<String, Int>,
         prevRowKeyCounts: Map<String, Int>,
         currRowKeyCounts: Map<String, Int>,
-        scrollShifts: Map<String, Pair<Int, Int>>
+        scrollShifts: Map<String, Pair<Int, Int>>,
+        prevUids: Set<String>,
+        currUids: Set<String>
     ): Double {
+        // uniqueId 强匹配（API 33+，WebView/Chromium 140+ 为 DOM 节点设置稳定 id）：
+        // 同 id 基本可断定同一节点，不被 isOut/inScroll 等规则否决；
+        // id 不同不否决（节点重建后 id 会变，仍需后续特征匹配），
+        // 仅当双方 id 都非空且各自在对方帧中都能找到同 id 节点时否决，防同 label 重复项互换
+        val pu = p.uniqueId
+        val cu = c.uniqueId
+        if (pu.isNotEmpty() && cu.isNotEmpty()) {
+            if (pu == cu) return 200.0 + rectIoU(p, c)
+            if (pu in currUids || cu in prevUids) return -1.0
+        }
+
         if (p.isOut != c.isOut) return -1.0
         if (p.inScroll != c.inScroll) return -1.0
         if (p.inScroll && p.scrollContainerId.isNotEmpty() && c.scrollContainerId.isNotEmpty() && p.scrollContainerId != c.scrollContainerId) {
@@ -968,7 +1058,7 @@ class UITreeTracker {
 
         // 相同非空 resourceId（滚动列表内或未覆盖到的情况）
         if (sameResId && typesCompatibleForIdHint(p.type, c.type)) {
-            if (p.inScroll && !p.interactive && p.type != "Edit" && !pTrivial && !cTrivial && p.label != c.label) {
+            if (p.inScroll && !p.interactive && p.type != "Edit" && !pTrivial && !cTrivial) {
                 if (DIGIT_RUN.replace(p.label, "#") != DIGIT_RUN.replace(c.label, "#")) {
                     return -1.0
                 }
