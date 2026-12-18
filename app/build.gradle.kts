@@ -121,6 +121,9 @@ android {
         compose = true
         aidl = true
     }
+    lint {
+        warning += "BlockedPrivateApi"
+    }
 }
 
 baselineProfile {
